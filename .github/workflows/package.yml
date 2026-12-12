@@ -36,6 +36,8 @@ jobs:
           -c Release -r win-x64 --self-contained true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=none
+          -p:DebugSymbols=false
           -o artifacts/cli-win-x64 $env:EXTRA_VERSION_ARGS
 
       - name: Publish Windows desktop (self-contained, single file)
@@ -44,7 +46,14 @@ jobs:
           -c Release -r win-x64 --self-contained true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=none
+          -p:DebugSymbols=false
           -o artifacts/desktop-win-x64 $env:EXTRA_VERSION_ARGS
+
+      - name: Include license and third-party notices
+        run: |
+          Copy-Item -Path LICENSE, THIRD_PARTY_NOTICES.md -Destination artifacts/cli-win-x64
+          Copy-Item -Path LICENSE, THIRD_PARTY_NOTICES.md -Destination artifacts/desktop-win-x64
 
       - name: Upload Windows CLI artifact
         uses: actions/upload-artifact@v4
@@ -97,6 +106,8 @@ jobs:
           -c Release -r linux-x64 --self-contained true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=none
+          -p:DebugSymbols=false
           -o artifacts/cli-linux-x64 $EXTRA_VERSION_ARGS
 
       - name: Publish Linux desktop (self-contained, single file)
@@ -105,13 +116,25 @@ jobs:
           -c Release -r linux-x64 --self-contained true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=none
+          -p:DebugSymbols=false
           -o artifacts/desktop-linux-x64 $EXTRA_VERSION_ARGS
 
       - name: Smoke-test Linux desktop startup under Xvfb
         run: tools/smoke-linux.sh artifacts/desktop-linux-x64/WattLedger.Linux artifacts/cli-linux-x64/wattledger
 
       - name: Build Debian package
-        run: tools/package-linux.sh artifacts/cli-linux-x64 artifacts/desktop-linux-x64 artifacts/wattledger-linux-x64.deb
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            tools/package-linux.sh --version "${GITHUB_REF_NAME#v}" artifacts/cli-linux-x64 artifacts/desktop-linux-x64 artifacts/wattledger-linux-x64.deb
+          else
+            tools/package-linux.sh artifacts/cli-linux-x64 artifacts/desktop-linux-x64 artifacts/wattledger-linux-x64.deb
+          fi
+
+      - name: Include license and third-party notices
+        run: |
+          cp LICENSE THIRD_PARTY_NOTICES.md artifacts/cli-linux-x64/
+          cp LICENSE THIRD_PARTY_NOTICES.md artifacts/desktop-linux-x64/
 
       - name: Upload Linux CLI and desktop artifacts
         uses: actions/upload-artifact@v4

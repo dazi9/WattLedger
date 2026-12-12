@@ -71,9 +71,45 @@ CREATE TABLE IF NOT EXISTS battery_health (
     health_pct REAL NULL
 );
 CREATE INDEX IF NOT EXISTS ix_health_ts ON battery_health(ts);
+
+CREATE TABLE IF NOT EXISTS app_cpu_samples (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    minute INTEGER NOT NULL,
+    app_name TEXT NOT NULL,
+    cpu_seconds REAL NOT NULL,
+    process_count INTEGER NOT NULL,
+    windows INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_app_cpu_samples_minute ON app_cpu_samples(minute);
+CREATE INDEX IF NOT EXISTS ix_app_cpu_samples_name_minute ON app_cpu_samples(app_name, minute);
+
+CREATE TABLE IF NOT EXISTS app_energy_estimates (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    minute INTEGER NOT NULL,
+    app_name TEXT NOT NULL,
+    estimated_wh REAL NOT NULL,
+    cpu_seconds REAL NOT NULL,
+    energy_source TEXT NOT NULL,
+    model_version TEXT NOT NULL,
+    windows INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_app_energy_estimates_minute ON app_energy_estimates(minute);
+CREATE INDEX IF NOT EXISTS ix_app_energy_estimates_name_minute ON app_energy_estimates(app_name, minute);
+
+PRAGMA user_version = 2;
 """
 
 PROCESSES = ["msedge", "Code", "ChatGPT", "explorer", "WindowsTerminal", "WattLedger"]
+APP_WEIGHTS: list[tuple[str, float, int]] = [
+    ("Code", 0.34, 9),
+    ("msedge", 0.29, 14),
+    ("ChatGPT", 0.17, 5),
+    ("WindowsTerminal", 0.10, 3),
+    ("explorer", 0.06, 2),
+    ("WattLedger", 0.04, 1),
+]
+ATTRIBUTION_MODEL = "app-cpu-share-v1"
+ATTRIBUTION_SOURCE = "core (powercap)"
 
 
 def parse_offset(value: str) -> timezone:
@@ -113,6 +149,8 @@ def main() -> int:
     cur.execute("DELETE FROM samples WHERE ts >= ? AND ts < ?", (ms(day), ms(day_end)))
     cur.execute("DELETE FROM sessions WHERE start_ts >= ? AND start_ts < ?", (ms(day), ms(day_end)))
     cur.execute("DELETE FROM battery_health WHERE ts >= ? AND ts < ?", (ms(day), ms(day_end)))
+    cur.execute("DELETE FROM app_cpu_samples WHERE minute >= ? AND minute < ?", (ms(day), ms(day_end)))
+    cur.execute("DELETE FROM app_energy_estimates WHERE minute >= ? AND minute < ?", (ms(day), ms(day_end)))
 
     samples: list[tuple] = []
 
@@ -198,8 +236,46 @@ def main() -> int:
         VALUES (?, 60000, 60000, 57, 100.0)
     """, (ms(at(16, 15)),))
 
+    app_cpu_rows: list[tuple] = []
+    app_energy_rows: list[tuple] = []
+    for sample in samples:
+        ts_ms = sample[0]
+        state = sample[1]
+        rapl_cpu_w = sample[14]
+        minute_ms = ts_ms - (ts_ms % 60_000)
+        # 5-minute demo cadence represented as 12 windows per sample step.
+        step_hours = 5.0 / 60.0
+        pool_wh = (rapl_cpu_w * step_hours) if (state in ("Battery", "Charging") and rapl_cpu_w and rapl_cpu_w > 0) else 0.0
+        total_cpu_s = 140.0 if state == "Battery" else (75.0 if state == "Charging" else 35.0)
+        for app_name, weight, proc_count in APP_WEIGHTS:
+            cpu_s = round(total_cpu_s * weight, 3)
+            app_cpu_rows.append((minute_ms, app_name, cpu_s, proc_count, 12))
+            if pool_wh > 0:
+                app_energy_rows.append((
+                    minute_ms,
+                    app_name,
+                    round(pool_wh * weight, 6),
+                    cpu_s,
+                    ATTRIBUTION_SOURCE,
+                    ATTRIBUTION_MODEL,
+                    12,
+                ))
+
+    cur.executemany("""
+        INSERT INTO app_cpu_samples (minute, app_name, cpu_seconds, process_count, windows)
+        VALUES (?,?,?,?,?)
+    """, app_cpu_rows)
+    cur.executemany("""
+        INSERT INTO app_energy_estimates (minute, app_name, estimated_wh, cpu_seconds,
+                                          energy_source, model_version, windows)
+        VALUES (?,?,?,?,?,?,?)
+    """, app_energy_rows)
+
     conn.commit()
-    print(f"Seeded {db_path} with {len(samples)} samples and {len(sessions)} sessions.")
+    print(
+        f"Seeded {db_path} with {len(samples)} samples, {len(sessions)} sessions, "
+        f"{len(app_cpu_rows)} app CPU rows and {len(app_energy_rows)} app energy estimate rows."
+    )
     print(f"Open it with: dotnet run --project src/WattLedger.App -- --db \"{db_path}\"")
     conn.close()
     return 0

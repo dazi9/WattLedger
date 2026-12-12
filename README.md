@@ -21,7 +21,8 @@ WattLedger is deliberately narrow:
 - **Live power:** battery discharge/charge watts, voltage, remaining energy, time left.
 - **Energy accounting:** trapezoidal integration of battery power, calibrated against the battery's remaining-capacity counter.
 - **Session ledger:** AC, charging, battery and Modern Standby segments with start/end percentage, duration, Wh and average watts.
-- **Hardware breakdown:** Windows Energy Meter (RAPL) counters for package, CPU, GPU and DRAM power on supported Intel/AMD machines.
+- **Hardware breakdown:** Windows Energy Meter (RAPL) counters for package, CPU, GPU and DRAM power on supported Intel/AMD machines, plus Linux `/sys/class/powercap` probing where readable.
+- **Per-app usage & estimates:** opt-in per-application CPU time collection (`wattledger apps`, `wattledger watch --apps`, `wattledger apps-report`) and labelled CPU-share energy estimates when readable powercap domains exist, displayed alongside the desktop ledger in an **Apps today** panel.
 - **Battery health:** design capacity, full-charge capacity, cycle count and stored health history.
 - **Long-term history:** SQLite, local-only, exportable to CSV, JSON or Markdown.
 - **Desktop app + CLI:** a WPF dashboard on Windows, an Avalonia desktop app on Linux, and a scriptable command-line interface.
@@ -36,9 +37,9 @@ WattLedger is deliberately narrow:
 | MSI Afterburner | GPU-centric | no | no | no | yes |
 | Powir | no | battery report | no | no | yes |
 | Watt's Left | yes | 30 min | no | no | yes |
-| **WattLedger** | **yes** | **yes** | **yes** | planned | **yes** |
+| **WattLedger** | **yes** | **yes** | **yes** | **estimated** | **yes** |
 
-Third-party rows summarize public documentation; check current versions before relying on them.
+Per-app energy values are explicitly labelled CPU-share estimates when readable energy domains are available, never measured per-app wattage. Third-party rows summarize public documentation; check current versions before relying on them.
 
 ## Requirements
 
@@ -64,8 +65,12 @@ dotnet build WattLedger.slnx -c Release
 # One-shot status
 dotnet run --project src/WattLedger.Cli -- status
 
-# Record continuously (Ctrl+C to stop)
+# Record continuously (add --apps to also log per-application CPU/energy aggregates)
 dotnet run --project src/WattLedger.Cli -- watch
+
+# Live per-application CPU usage & daily app summary
+dotnet run --project src/WattLedger.Cli -- apps
+dotnet run --project src/WattLedger.Cli -- apps-report
 
 # Today's ledger
 dotnet run --project src/WattLedger.Cli -- today
@@ -115,7 +120,7 @@ Reports and exports run in the background. Chart history loads incrementally, an
 
 Linux battery values are read from kernel sysfs and converted from its micro-units to WattLedger's internal mWh, mW and mV units. Missing sysfs values remain unavailable. A missing or zero `power_now` falls back to usable `current_now` and voltage. When a battery reports no usable rate, WattLedger estimates energy from capacity changes; quantization and firmware update cadence can make short intervals appear as zero.
 
-Linux does not provide RAPL, brightness or foreground-process readings. A `SleepGap` is timestamp-detected; when logind suspend and resume events are both observed, its note records that confirmation, otherwise it remains explicitly inferred. Missing capacity is marked as unavailable, and report summaries flag standby energy as partial.
+Linux does not provide brightness or foreground-process readings. `/sys/class/powercap` energy domains are probed when exposed and readable by the current user; when root-only (the default on many Linux kernels), domains remain unavailable rather than fabricated. A `SleepGap` is timestamp-detected; when logind suspend and resume events are both observed, its note records that confirmation, otherwise it remains explicitly inferred. Missing capacity is marked as unavailable, and report summaries flag standby energy as partial.
 
 Basic live readings and UI startup have been checked on Ubuntu 24.04.5 GNOME. Per-model sensor coverage and suspend behavior are tracked in [supported hardware](docs/supported-hardware.md), and the backend design is documented in [Linux display backends](docs/linux-display-backends.md).
 
@@ -190,13 +195,14 @@ See [docs/METHODOLOGY.md](docs/METHODOLOGY.md) for the formulas and edge cases.
 ## Project layout
 
 ```text
-src/WattLedger.Core/      Native readers, energy engine, SQLite, reports
-src/WattLedger.Desktop/   Shared UI-free chart math/state, dashboard loading, theme preferences
-src/WattLedger.Cli/       Scriptable CLI (status / watch / today / export / diag)
-src/WattLedger.App/       WPF tray app and dashboard
-src/WattLedger.Linux/     Avalonia desktop app for Linux
-tests/                    Unit tests for integration and session state
-docs/                     Methodology, privacy, hardware and platform notes
+src/WattLedger.Core/          Native readers, energy engine, process tracking/attribution, SQLite, reports
+src/WattLedger.Desktop/       Shared UI-free chart math/state, gesture scaling, dashboard loading, theme/language preferences
+src/WattLedger.Cli/           Scriptable CLI (status / watch / apps / apps-report / today / report / export / diag)
+src/WattLedger.App/           WPF tray app and dashboard
+src/WattLedger.Linux/         Avalonia desktop app for Linux
+third_party/Avalonia.Wayland/ Pinned source-built Avalonia Wayland backend with pointer-gesture pinch patch
+tests/                        Core, Linux headless desktop, and shared desktop unit tests
+docs/                         Methodology, privacy, hardware and platform notes
 ```
 
 The core library has no UI dependency; the CLI and both desktop apps are thin clients over the same engine. Shared chart math and interaction state live in `WattLedger.Desktop`.
@@ -216,9 +222,9 @@ See [docs/PRIVACY.md](docs/PRIVACY.md).
 ## Roadmap
 
 - **0.1:** Windows energy journal, tray app, CLI, CSV/JSON/Markdown export, battery health.
-- **0.2.x:** shared chart navigation and statistics, themes, day-boundary-safe reports, native Wayland backend, precision-touchpad pinch, English/Simplified Chinese UI.
+- **0.2.x:** shared chart navigation and statistics, themes, day-boundary-safe reports, native Wayland backend, precision-touchpad pinch, English/Simplified Chinese UI, opt-in per-application CPU tracking and labelled powercap CPU-share energy estimates.
 - **Next:** broader hardware, compositor and device coverage.
-- **Later:** historical/multi-day chart navigation, per-app estimated attribution, standby alerts, additional packaging and architectures, standardized battery-rundown validation.
+- **Later:** historical/multi-day chart navigation, per-process GPU attribution, standby alerts, additional packaging and architectures, standardized battery-rundown validation.
 
 ## Limitations
 
@@ -227,7 +233,7 @@ See [docs/PRIVACY.md](docs/PRIVACY.md).
 - RAPL / Energy Meter availability varies by CPU and firmware. `wattledger diag` shows what your machine exposes.
 - Native Wayland pinch depends on the compositor exposing pointer gestures; X11/XWayland keeps wheel, Ctrl+scroll, button and keyboard zoom.
 - Windows precision-touchpad gestures depend on what the device and Windows deliver; wheel, Ctrl+scroll, buttons and keyboard zoom remain available.
-- Per-app energy attribution is not implemented. Windows does not provide a precise public per-app energy API; a later version will use CPU/GPU time-share estimates and label them as estimates.
+- Per-app energy attribution uses the `app-cpu-share-v1` model over readable powercap CPU/package domains and is always labelled as an estimate. Display, GPU, storage, network and unreadable domains are never fabricated into per-app watt-hours.
 - If the app is not running during a sleep period, that interval cannot be reconstructed. A Linux `SleepGap` is not proof that the machine slept. Keep the app running for continuous history; Linux supports user-scoped XDG autostart.
 - Windows testing is primarily on a MECHREVO WUJIE (Intel Core Ultra 5 226V, Windows 11 build 26200). Linux startup has been checked on Ubuntu 24.04.5 GNOME. See [supported hardware](docs/supported-hardware.md); community reports for other laptops are welcome.
 
