@@ -21,7 +21,8 @@ WattLedger 刻意做得窄：
 - **实时功率**：电池放电 / 充电功率、电压、剩余能量、预计剩余时间。
 - **能量核算**：对电池功率做梯形积分，并用电池剩余容量计数器校准。
 - **会话账本**：接电、充电、电池和 Modern Standby 时段，包含起止电量、时长、Wh 和平均功率。
-- **硬件拆分**：在支持的 Intel / AMD 机器上，用 Windows Energy Meter（RAPL）计数器读取 package、CPU、GPU 和 DRAM 功率。
+- **硬件拆分**：在支持的 Intel / AMD 机器上，用 Windows Energy Meter（RAPL）计数器读取 package、CPU、GPU 和 DRAM 功率，Linux 上在可读时探测 `/sys/class/powercap` 能量域。
+- **按应用用量与估算能耗**：可选开启按应用 CPU 时间采集（`wattledger apps`、`wattledger watch --apps`、`wattledger apps-report`），在存在可读 powercap 能量域时输出明确标注的 CPU 占比能耗估算，并在桌面端「今日应用」面板展示。
 - **电池健康**：设计容量、满充容量、循环次数和保存的健康历史。
 - **长期历史**：SQLite，本地保存，可导出 CSV、JSON 或 Markdown。
 - **桌面端 + CLI**：Windows 用 WPF 仪表盘，Linux 用 Avalonia 桌面端，另有一个可脚本化的命令行工具。
@@ -36,9 +37,9 @@ WattLedger 刻意做得窄：
 | MSI Afterburner | 偏重 GPU | 否 | 否 | 否 | 是 |
 | Powir | 否 | 电池报告 | 否 | 否 | 是 |
 | Watt's Left | 是 | 30 分钟 | 否 | 否 | 是 |
-| **WattLedger** | **是** | **是** | **是** | 计划中 | **是** |
+| **WattLedger** | **是** | **是** | **是** | **估算** | **是** |
 
-第三方工具的信息来自其公开文档；使用前请核对当前版本。
+按应用能耗在存在可读能量域时为明确标注的 CPU 占比模型估算，而非硬件直接测得的单应用瓦时。第三方工具的信息来自其公开文档；使用前请核对当前版本。
 
 ## 系统要求
 
@@ -64,8 +65,12 @@ dotnet build WattLedger.slnx -c Release
 # 单次状态
 dotnet run --project src/WattLedger.Cli -- status
 
-# 持续记录（Ctrl+C 停止）
+# 持续记录（附加 --apps 可同时记录按应用分钟级 CPU 与估算能耗）
 dotnet run --project src/WattLedger.Cli -- watch
+
+# 实时按应用 CPU 用量与当日应用汇总
+dotnet run --project src/WattLedger.Cli -- apps
+dotnet run --project src/WattLedger.Cli -- apps-report
 
 # 今天的账本
 dotnet run --project src/WattLedger.Cli -- today
@@ -115,7 +120,7 @@ Linux 桌面接受 `--db <path>`、`--tray` 和 `--backend auto|wayland|x11`。�
 
 Linux 电池值来自内核 sysfs，并从微单位转换为 WattLedger 内部的 mWh、mW 和 mV。缺失的 sysfs 值保持不可用。`power_now` 缺失或为零时，回退到可用的 `current_now` 和电压。电池没有可用功率时，用容量变化估算能量；量化步长和固件更新频率会让短区间看起来为零。
 
-Linux 不提供 RAPL、亮度和前台进程读数。`SleepGap` 由时间戳检测；同时观察到 logind 的睡眠和唤醒事件时，备注会记录该确认，否则明确标记为推断。容量缺失时标记为不可用，报告摘要会把待机能量标为不完整。
+Linux 不提供亮度和前台进程读数。`/sys/class/powercap` 能量域仅在内核暴露且当前用户可读时探测；当仅 root 可读（许多 Linux 内核的默认配置）时保持不可用，不伪造数据。`SleepGap` 由时间戳检测；同时观察到 logind 的睡眠和唤醒事件时，备注会记录该确认，否则明确标记为推断。容量缺失时标记为不可用，报告摘要会把待机能量标为不完整。
 
 基础实时读数和界面启动已在 Ubuntu 24.04.5 GNOME 上检查。具体机型的传感器覆盖和睡眠行为见 [硬件支持](docs/supported-hardware.md)，后端设计见 [Linux 显示后端](docs/linux-display-backends.md)。
 
@@ -190,13 +195,14 @@ Windows power events ───────────────────�
 ## 项目结构
 
 ```text
-src/WattLedger.Core/      原生读取、能量引擎、SQLite、报告
-src/WattLedger.Desktop/   共享的无 UI 图表数学 / 状态、仪表盘加载、主题偏好
-src/WattLedger.Cli/       可脚本化 CLI（status / watch / today / export / diag）
-src/WattLedger.App/       Windows WPF 托盘应用与仪表盘
-src/WattLedger.Linux/     Linux Avalonia 桌面应用
-tests/                    积分与会话状态单元测试
-docs/                     方法、隐私、硬件与平台说明
+src/WattLedger.Core/          原生读取、能量引擎、进程采集与归因、SQLite、报告
+src/WattLedger.Desktop/       共享的无 UI 图表数学 / 状态、手势缩放、仪表盘加载、主题与语言偏好
+src/WattLedger.Cli/           可脚本化 CLI（status / watch / apps / apps-report / today / report / export / diag）
+src/WattLedger.App/           Windows WPF 托盘应用与仪表盘
+src/WattLedger.Linux/         Linux Avalonia 桌面应用
+third_party/Avalonia.Wayland/ 固定版本的源码构建 Avalonia Wayland 后端（含捏合手势补丁）
+tests/                        Core、Linux 无头桌面与共享桌面单元测试
+docs/                         方法、隐私、硬件与平台说明
 ```
 
 核心库不依赖 UI；CLI 和两个桌面端都是同一引擎的轻客户端。共享图表数学和交互状态位于 `WattLedger.Desktop`。
@@ -216,9 +222,9 @@ WattLedger 按本地优先设计：
 ## 路线图
 
 - **0.1**：Windows 能量账本、托盘应用、CLI、CSV / JSON / Markdown 导出、电池健康。
-- **0.2.x**：共享图表导航与统计、主题、日边界安全报告、原生 Wayland 后端、精密触控板捏合、英文 / 简体中文界面。
+- **0.2.x**：共享图表导航与统计、主题、日边界安全报告、原生 Wayland 后端、精密触控板捏合、英文 / 简体中文界面、可选按应用 CPU 追踪与明确标注的 powercap CPU 占比能耗估算。
 - **下一步**：更广的硬件、compositor 与设备覆盖。
-- **后续**：历史 / 多日图表浏览、按应用能耗估算、异常待机提醒、更多打包方式与架构、标准化电池放电测试。
+- **后续**：历史 / 多日图表浏览、按进程 GPU 归因、异常待机提醒、更多打包方式与架构、标准化电池放电测试。
 
 ## 限制
 
@@ -227,7 +233,7 @@ WattLedger 按本地优先设计：
 - RAPL / Energy Meter 的可用性因 CPU 和固件而异。`wattledger diag` 会显示你的机器暴露了哪些值。
 - 原生 Wayland 捏合取决于 compositor 是否暴露 pointer gestures；X11 / XWayland 保留滚轮、Ctrl + 滚轮、按钮和键盘缩放。
 - Windows 精密触控板手势取决于设备和 Windows 实际传递的输入；滚轮、Ctrl + 滚轮、按钮和键盘缩放始终可用。
-- 按应用能耗尚未实现。Windows 没有精确的公开按应用能耗 API；后续版本会用 CPU / GPU 时间占比估算，并标明这是估算。
+- 按应用能耗基于可读 powercap CPU / package 域使用 `app-cpu-share-v1` 模型估算，并始终明确标为估算值；屏幕、GPU、存储、网络及不可读能量域不会虚构归算进单个应用。
 - 应用未运行时的睡眠区间无法重建。Linux 的 `SleepGap` 不能证明机器真的睡眠。要保持连续历史，请让应用持续运行；Linux 支持用户级 XDG 自启动。
 - Windows 主要在 MECHREVO WUJIE（Intel Core Ultra 5 226V，Windows 11 build 26200）上测试。Linux 启动已在 Ubuntu 24.04.5 GNOME 上检查。其他机型见 [硬件支持](docs/supported-hardware.md)，欢迎提交报告。
 
