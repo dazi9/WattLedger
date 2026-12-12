@@ -3,15 +3,21 @@
 
 Normal dotnet builds use checked-in source and do not need Python or Git/network.
 Maintainers: python verify-source.py --patch PATH [--source EXISTING_CLONE]
-Without --source, a temporary shallow clone is downloaded and discarded.
+Offline check: python verify-source.py --manifest-only [--patch PATH]
+Without --source (or --manifest-only), a temporary shallow clone is downloaded and discarded.
 """
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
+
+
+DEFAULT_PATCH_RELPATH = Path("docs") / "patches" / "avalonia-12.1.4-wayland-pinch.patch"
+IGNORED_DIRS = {"bin", "obj"}
 
 
 def git(source, *args):
@@ -22,19 +28,68 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def resolve_patch_path(bundle, patch_arg):
+    if patch_arg is not None:
+        patch = patch_arg.resolve()
+        if not patch.is_file():
+            raise SystemExit(f"Patch file not found: {patch}")
+        return patch
+
+    default_patch = (bundle.parent.parent / DEFAULT_PATCH_RELPATH).resolve()
+    if not default_patch.is_file():
+        raise SystemExit(f"Default patch file not found at {default_patch}; pass --patch PATH")
+    return default_patch
+
+
+def verify_manifest(bundle, manifest, patch):
+    if digest(patch.read_bytes()) != manifest["patchSha256"]:
+        raise SystemExit("Patch SHA256 differs from source-manifest.json")
+
+    upstream = bundle / "upstream"
+    if not upstream.is_dir():
+        raise SystemExit(f"Vendored upstream directory not found: {upstream}")
+
+    expected_files = manifest["files"]
+    for name, expected in expected_files.items():
+        target = upstream / name
+        if not target.is_file():
+            raise SystemExit(f"Missing vendored source file listed in manifest: {name}")
+        if digest(target.read_bytes()) != expected:
+            raise SystemExit(f"Vendored source differs from manifest: {name}")
+
+    actual_files = set()
+    for root, dirs, files in os.walk(upstream):
+        dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
+        root_path = Path(root)
+        for filename in files:
+            rel = (root_path / filename).relative_to(upstream).as_posix()
+            actual_files.add(rel)
+
+    unexpected = sorted(actual_files - set(expected_files))
+    if unexpected:
+        raise SystemExit("Unexpected extra files under upstream/: " + ", ".join(unexpected))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--patch", required=True, type=Path)
+    parser.add_argument("--patch", type=Path, help="Path to the Avalonia Wayland patch file")
     parser.add_argument("--source", type=Path, help="Existing official Avalonia clone containing the pinned revision")
+    parser.add_argument(
+        "--manifest-only",
+        action="store_true",
+        help="Verify vendored upstream/ files and patch SHA-256 against source-manifest.json without Git/network",
+    )
     args = parser.parse_args()
     bundle = Path(__file__).resolve().parent
     manifest = json.loads((bundle / "source-manifest.json").read_text(encoding="utf-8"))
-    patch = args.patch.resolve()
-    if digest(patch.read_bytes()) != manifest["patchSha256"]:
-        raise SystemExit("Patch SHA256 differs from source-manifest.json")
-    for name, expected in manifest["files"].items():
-        if digest((bundle / "upstream" / name).read_bytes()) != expected:
-            raise SystemExit(f"Vendored source differs from manifest: {name}")
+    if not args.manifest_only and args.patch is None:
+        parser.error("--patch is required unless --manifest-only is specified")
+    patch = resolve_patch_path(bundle, args.patch)
+    verify_manifest(bundle, manifest, patch)
+    if args.manifest_only:
+        print(f"Verified {len(manifest['files'])} vendored source files and patch against source-manifest.json.")
+        return
+
     with tempfile.TemporaryDirectory(prefix="wattledger-wayland-verify-") as scratch:
         scratch = Path(scratch)
         source = args.source.resolve() if args.source else scratch / "checkout"

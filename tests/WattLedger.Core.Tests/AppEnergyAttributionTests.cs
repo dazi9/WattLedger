@@ -52,7 +52,31 @@ public sealed class AppEnergyAttributionTests
         Assert.True(result!.PackageLevelOnly);
         Assert.Equal("package (powercap)", result.EnergySource);
         Assert.Equal(3.0, result.PoolWh, 9);
+        Assert.Equal(0, result.RemainderWh, 9);
         Assert.Equal(3.0, Assert.Single(result.Estimates).EstimatedWh, 9);
+    }
+
+    [Fact]
+    public void Package_fallback_excludes_numbered_package_domains_from_remainder()
+    {
+        var apps = new[] { new AppCpuUsage("worker", 3, 1), new AppCpuUsage("browser", 1, 1) };
+        var domains = new[]
+        {
+            new EnergyDomainDelta("package-0", "/sys/class/powercap/intel-rapl-0", 2.5),
+            new EnergyDomainDelta("package-1", "/sys/class/powercap/intel-rapl-1", 1.5),
+            new EnergyDomainDelta("dram", "/sys/class/powercap/intel-rapl-0-2", 0.4)
+        };
+
+        var result = AppEnergyAttribution.Attribute(apps, domains);
+
+        Assert.NotNull(result);
+        Assert.True(result!.PackageLevelOnly);
+        Assert.Equal("package (powercap)", result.EnergySource);
+        Assert.Equal(4.0, result.PoolWh, 9);
+        // Numbered package-* domains form the pool and must not also be summed into RemainderWh.
+        Assert.Equal(0.4, result.RemainderWh, 9);
+        Assert.Equal(3.0, result.Estimates[0].EstimatedWh, 9);
+        Assert.Equal(1.0, result.Estimates[1].EstimatedWh, 9);
     }
 
     [Fact]

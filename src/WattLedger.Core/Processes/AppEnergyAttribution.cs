@@ -109,8 +109,10 @@ public static class AppEnergyAttribution
         double remainder = 0;
         foreach (var domain in domains)
         {
-            var isPool = domain.Name.Equals(packageLevelOnly ? "package" : "core", StringComparison.OrdinalIgnoreCase)
-                         || (!packageLevelOnly && domain.Name.StartsWith("package", StringComparison.OrdinalIgnoreCase));
+            var isPool = packageLevelOnly
+                ? domain.Name.StartsWith("package", StringComparison.OrdinalIgnoreCase)
+                : domain.Name.Equals("core", StringComparison.OrdinalIgnoreCase)
+                  || domain.Name.StartsWith("package", StringComparison.OrdinalIgnoreCase);
             if (!isPool)
             {
                 remainder += domain.EnergyWh;
