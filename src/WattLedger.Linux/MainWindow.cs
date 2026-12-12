@@ -46,7 +46,28 @@ internal sealed class MainWindow : Window
         VerticalAlignment = VerticalAlignment.Center
     };
     private readonly TextBlock _sampleCount = DetailText("No samples yet");
+    private readonly TextBlock _appEnergyCount = new()
+    {
+        Name = "AppEnergyCount",
+        FontSize = 10,
+        Foreground = Brush("MutedBrush"),
+        HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Center
+    };
+    private readonly TextBlock _appEnergyCaption = new()
+    {
+        Name = "AppEnergyCaption",
+        FontSize = 10,
+        Foreground = Brush("MutedBrush"),
+        TextWrapping = TextWrapping.Wrap
+    };
     private readonly StackPanel _ledgerRows = new() { Spacing = 0 };
+    private readonly StackPanel _appEnergyRows = new() { Name = "AppEnergyRows", Spacing = 0 };
+    private ScrollViewer? _ledgerScroll;
+    private StackPanel? _appsPanel;
+    private Button? _sessionsTabButton;
+    private Button? _appsTabButton;
+    private bool _showingAppsView;
     private readonly PowerChart _chart = new();
     private ComboBox? _chartModeSelector;
     private ComboBox? _languageSelector;
@@ -165,6 +186,7 @@ internal sealed class MainWindow : Window
     {
         if (Application.Current is App app && _themeSelector is not null && !Equals(_themeSelector.SelectedItem, app.CurrentThemeMode))
             _themeSelector.SelectedItem = app.CurrentThemeMode;
+        UpdateLedgerTabStyles();
     });
 
     private void OnLanguageChanged(object? sender, EventArgs args) => Post(() =>
@@ -175,6 +197,8 @@ internal sealed class MainWindow : Window
         _startupMenuItem.Header = AppText.Get(StartupRegistration.IsEnabled ? "Disable start at login" : "Start at login");
         _platformStatus.Text = AppText.Format(_platformTemplate, _platformArguments);
         if (_lastSnapshot is not null) ApplyReport(_lastSnapshot, updateSamples: false);
+        else ApplyAppEnergyReport(AppEnergyReport.Empty);
+        UpdateLedgerTabStyles();
         if (_startupError is not null)
         {
             _status.Text = AppText.Format("Could not start sampling: {0}", _startupError);
@@ -489,24 +513,103 @@ internal sealed class MainWindow : Window
     {
         var panel = new StackPanel { Spacing = 10 };
         var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
-        header.Children.Add(PanelHeading("TODAY’S LEDGER"));
+
+        _sessionsTabButton = CreateLedgerTabButton("SessionsTabButton", "Today's ledger", () => ShowLedgerView(false));
+        _appsTabButton = CreateLedgerTabButton("AppsTabButton", "Apps (estimated)", () => ShowLedgerView(true));
+        var tabs = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 6,
+            VerticalAlignment = VerticalAlignment.Center,
+            Children = { _sessionsTabButton, _appsTabButton }
+        };
+        header.Children.Add(tabs);
+
         _sampleCount.HorizontalAlignment = HorizontalAlignment.Right;
+        _sampleCount.VerticalAlignment = VerticalAlignment.Center;
         Grid.SetColumn(_sampleCount, 1);
         header.Children.Add(_sampleCount);
+
+        Grid.SetColumn(_appEnergyCount, 1);
+        header.Children.Add(_appEnergyCount);
         panel.Children.Add(header);
 
         var ledgerContent = new StackPanel { MinWidth = 650 };
         ledgerContent.Children.Add(LedgerHeader());
         ledgerContent.Children.Add(_ledgerRows);
-        var ledger = new ScrollViewer
+        _ledgerScroll = new ScrollViewer
         {
+            Name = "SessionsLedgerScroll",
             MaxHeight = 230,
             VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
             Content = ledgerContent
         };
-        panel.Children.Add(ledger);
+        panel.Children.Add(_ledgerScroll);
+
+        var appsContent = new StackPanel { MinWidth = 600 };
+        appsContent.Children.Add(AppEnergyHeader());
+        appsContent.Children.Add(_appEnergyRows);
+        var appsScroll = new ScrollViewer
+        {
+            Name = "AppsEnergyScroll",
+            MaxHeight = 205,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = appsContent
+        };
+        _appsPanel = new StackPanel
+        {
+            Name = "AppsEnergyPanel",
+            Spacing = 8,
+            IsVisible = false,
+            Children = { _appEnergyCaption, appsScroll }
+        };
+        panel.Children.Add(_appsPanel);
+
+        ApplyAppEnergyReport(AppEnergyReport.Empty);
+        ShowLedgerView(false);
         return PanelBorder(panel);
+    }
+
+    internal void ShowLedgerView(bool showApps)
+    {
+        _showingAppsView = showApps;
+        if (_ledgerScroll is not null) _ledgerScroll.IsVisible = !showApps;
+        if (_appsPanel is not null) _appsPanel.IsVisible = showApps;
+        _sampleCount.IsVisible = !showApps;
+        _appEnergyCount.IsVisible = showApps;
+        UpdateLedgerTabStyles();
+    }
+
+    private void UpdateLedgerTabStyles()
+    {
+        ApplyLedgerTabStyle(_sessionsTabButton, !_showingAppsView);
+        ApplyLedgerTabStyle(_appsTabButton, _showingAppsView);
+    }
+
+    private static void ApplyLedgerTabStyle(Button? button, bool active)
+    {
+        if (button is null) return;
+        button.Background = active ? Brush("SelectionBrush") : Brushes.Transparent;
+        button.Foreground = active ? Brush("TextBrush") : Brush("MutedBrush");
+        button.BorderBrush = active ? Brush("BlueBrush") : Brush("BorderBrush");
+        button.FontWeight = active ? FontWeight.SemiBold : FontWeight.Normal;
+    }
+
+    private static Button CreateLedgerTabButton(string name, string text, Action action)
+    {
+        var button = new Button
+        {
+            Name = name,
+            [!Button.ContentProperty] = Localized(text),
+            Padding = new Thickness(10, 5),
+            FontSize = 11,
+            CornerRadius = new CornerRadius(7),
+            BorderThickness = new Thickness(1)
+        };
+        button.Click += (_, _) => action();
+        return button;
     }
 
     private Control CreateFooter()
@@ -972,6 +1075,13 @@ internal sealed class MainWindow : Window
         }
     }
 
+    internal void ApplyReport(DayReport report, bool updateSamples = false)
+    {
+        var snapshot = new DashboardSnapshot(report, _lastSnapshot?.Samples ?? _chart.Samples);
+        _lastSnapshot = snapshot;
+        ApplyReport(snapshot, updateSamples);
+    }
+
     private void ApplyReport(DashboardSnapshot snapshot, bool updateSamples = true)
     {
         var report = snapshot.Report;
@@ -999,6 +1109,99 @@ internal sealed class MainWindow : Window
                 Margin = new Thickness(12, 10)
             });
         }
+
+        ApplyAppEnergyReport(report.AppEnergy);
+    }
+
+    private void ApplyAppEnergyReport(AppEnergyReport appEnergy)
+    {
+        _appEnergyCaption.Text = AppEnergyFormatter.FormatBasisCaption(appEnergy);
+        _appEnergyCount.Text = AppEnergyFormatter.FormatCountBadge(appEnergy);
+
+        var rows = AppEnergyFormatter.BuildRows(appEnergy);
+        _appEnergyRows.Children.Clear();
+        if (rows.Count == 0)
+        {
+            _appEnergyRows.Children.Add(new TextBlock
+            {
+                Name = "AppEnergyEmptyState",
+                [!TextBlock.TextProperty] = Localized("Per-app estimates appear as WattLedger records CPU activity."),
+                Foreground = Brush("MutedBrush"),
+                FontSize = 11,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(12, 10)
+            });
+            return;
+        }
+
+        foreach (var row in rows)
+        {
+            _appEnergyRows.Children.Add(AppEnergyRow(row));
+        }
+    }
+
+    private static Control AppEnergyHeader()
+    {
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("2.2*,1.1*,0.9*,1.0*,1.0*"),
+            Margin = new Thickness(12, 0, 12, 5)
+        };
+        string[] headings = ["APP", "EST. ENERGY", "SHARE", "CPU TIME", "EST. AVG W"];
+        for (var index = 0; index < headings.Length; index++)
+        {
+            var label = new TextBlock
+            {
+                [!TextBlock.TextProperty] = Localized(headings[index]),
+                FontSize = 9,
+                Foreground = Brush("MutedBrush"),
+                HorizontalAlignment = index == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right
+            };
+            Grid.SetColumn(label, index);
+            grid.Children.Add(label);
+        }
+        return grid;
+    }
+
+    private static Control AppEnergyRow(AppEnergyRowView row)
+    {
+        var grid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("2.2*,1.1*,0.9*,1.0*,1.0*"),
+            Margin = new Thickness(12, 7, 12, 7)
+        };
+        var fields = new[]
+        {
+            row.AppName,
+            row.EnergyText,
+            row.ShareText,
+            row.CpuTimeText,
+            row.AverageWattsText
+        };
+        var foreground = row.IsUnattributed ? Brush("MutedBrush") : Brush("TextBrush");
+        var fontStyle = row.IsUnattributed ? FontStyle.Italic : FontStyle.Normal;
+        for (var index = 0; index < fields.Length; index++)
+        {
+            var text = new TextBlock
+            {
+                Text = fields[index],
+                FontSize = 10,
+                Foreground = foreground,
+                FontStyle = fontStyle,
+                HorizontalAlignment = index == 0 ? HorizontalAlignment.Left : HorizontalAlignment.Right,
+                TextTrimming = index == 0 ? TextTrimming.CharacterEllipsis : TextTrimming.None
+            };
+            Grid.SetColumn(text, index);
+            grid.Children.Add(text);
+        }
+
+        return new Border
+        {
+            Background = row.IsUnattributed ? Brush("CardAltBrush") : Brushes.Transparent,
+            BorderBrush = Brush("BorderBrush"),
+            BorderThickness = row.IsUnattributed ? new Thickness(0, 1, 0, 1) : new Thickness(0, 0, 0, 1),
+            Child = grid
+        };
     }
 
     private static Control LedgerHeader()

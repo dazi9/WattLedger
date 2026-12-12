@@ -33,7 +33,7 @@ install -d "$smoke_dir/config" "$smoke_dir/data" "$smoke_dir/cache" "$smoke_dir/
 install -d -m 0700 "$smoke_dir/runtime"
 
 set +e
-timeout --signal=TERM --kill-after=2s 15s \
+timeout --signal=TERM --kill-after=2s 20s \
   xvfb-run -a dbus-run-session -- env \
     XDG_CONFIG_HOME="$smoke_dir/config" \
     XDG_DATA_HOME="$smoke_dir/data" \
@@ -58,6 +58,22 @@ timeout --signal=TERM --kill-after=2s 15s \
       }
       trap cleanup EXIT
 
+      run_cli_check() {
+        local label="$1"
+        shift
+        if timeout --signal=TERM --kill-after=1s 5s "$@"; then
+          printf "CLI %s exited successfully.\n" "$label"
+        else
+          local cli_status=$?
+          if [[ $cli_status -eq 124 || $cli_status -eq 137 ]]; then
+            printf "CLI %s timed out after 5 seconds (status %s).\n" "$label" "$cli_status" >&2
+          else
+            printf "CLI %s failed (status %s).\n" "$label" "$cli_status" >&2
+          fi
+          exit 1
+        fi
+      }
+
       "$1" --tray --db "$2" &
       app_pid=$!
       for _ in {1..100}; do
@@ -72,17 +88,9 @@ timeout --signal=TERM --kill-after=2s 15s \
             if [[ "$sample_count" =~ ^[0-9]+$ ]] && (( sample_count > 0 )); then
               printf "Desktop window appeared and wrote %s sample(s) to its isolated database.\n" "$sample_count"
               if [[ -n "$3" ]]; then
-                if timeout --signal=TERM --kill-after=1s 5s "$3" status --db "$2"; then
-                  printf "CLI status exited successfully against the active desktop database.\n"
-                else
-                  cli_status=$?
-                  if [[ $cli_status -eq 124 || $cli_status -eq 137 ]]; then
-                    printf "CLI status timed out after 5 seconds (status %s).\n" "$cli_status" >&2
-                  else
-                    printf "CLI status failed against the active desktop database (status %s).\n" "$cli_status" >&2
-                  fi
-                  exit 1
-                fi
+                run_cli_check "--help" "$3" --help
+                run_cli_check "status" "$3" status --db "$2"
+                run_cli_check "apps" "$3" apps --db "$2"
               fi
               if timeout --signal=TERM --kill-after=1s 5s "$1" --db "$2"; then
                 :

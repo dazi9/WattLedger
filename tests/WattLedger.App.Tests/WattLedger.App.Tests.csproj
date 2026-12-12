@@ -18,5 +18,9 @@
     <Compile Include="../../src/WattLedger.App/WindowsChartGestures.cs" Link="WindowsChartGestures.cs" />
     <Compile Include="../../src/WattLedger.App/SamplerStartup.cs" Link="SamplerStartup.cs" />
     <Compile Include="../../src/WattLedger.Desktop/ThemePreference.cs" Link="ThemePreference.cs" />
+    <Compile Include="../../src/WattLedger.Desktop/AppEnergyFormatter.cs" Link="Shared/AppEnergyFormatter.cs" />
+    <Compile Include="../../src/WattLedger.Desktop/AppText.cs" Link="Shared/AppText.cs" />
+    <Compile Include="../../src/WattLedger.Desktop/LanguagePreference.cs" Link="Shared/LanguagePreference.cs" />
+    <EmbeddedResource Include="../../src/WattLedger.Desktop/Strings.zh-CN.json" LogicalName="WattLedger.Desktop.Strings.zh-CN.json" WithCulture="false" />
   </ItemGroup>
 </Project>

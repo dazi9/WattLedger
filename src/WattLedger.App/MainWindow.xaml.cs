@@ -41,6 +41,7 @@ public partial class MainWindow : Window
         DataContext = _viewModel;
         UpdatePreferenceSelectors();
         SetChartMode(Chart.InteractionMode);
+        UpdateLedgerTabStyles();
         AppText.LanguageChanged += OnLanguageChanged;
         if (Application.Current is App app) app.ThemeChanged += OnThemeChanged;
         Closed += (_, _) =>
@@ -99,6 +100,7 @@ public partial class MainWindow : Window
     {
         UpdateTitleBarTheme();
         _viewModel.RefreshTheme();
+        UpdateLedgerTabStyles();
         DrawChart();
     }
 
@@ -327,6 +329,40 @@ public partial class MainWindow : Window
     }
 
     private void DrawChart() => Chart.InvalidateTheme();
+
+    private void SessionsTab_Click(object sender, RoutedEventArgs e) => SetLedgerView(showApps: false);
+
+    private void AppsTab_Click(object sender, RoutedEventArgs e) => SetLedgerView(showApps: true);
+
+    private void SetLedgerView(bool showApps)
+    {
+        _viewModel.IsAppsViewActive = showApps;
+        UpdateLedgerTabStyles();
+    }
+
+    private void UpdateLedgerTabStyles()
+    {
+        ApplyLedgerTabStyle(SessionsTabButton, !_viewModel.IsAppsViewActive);
+        ApplyLedgerTabStyle(AppsTabButton, _viewModel.IsAppsViewActive);
+    }
+
+    private static void ApplyLedgerTabStyle(Button button, bool active)
+    {
+        if (active)
+        {
+            button.SetResourceReference(Control.BackgroundProperty, "SelectionBrush");
+            button.SetResourceReference(Control.ForegroundProperty, "TextBrush");
+            button.SetResourceReference(Control.BorderBrushProperty, "BlueBrush");
+            button.FontWeight = FontWeights.SemiBold;
+        }
+        else
+        {
+            button.Background = Brushes.Transparent;
+            button.SetResourceReference(Control.ForegroundProperty, "MutedBrush");
+            button.SetResourceReference(Control.BorderBrushProperty, "BorderBrush");
+            button.FontWeight = FontWeights.Normal;
+        }
+    }
 
     private void ChartModeSelector_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {

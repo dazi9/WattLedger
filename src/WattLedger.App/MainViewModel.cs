@@ -31,6 +31,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _todayDetailText = "—";
     private string _stateText = Get("STARTING");
     private string _statusText = Get("Collecting the first sample…");
+    private string _appEnergyCaption = AppEnergyFormatter.FormatBasisCaption(AppEnergyReport.Empty);
+    private string _appEnergyCountText = AppEnergyFormatter.FormatCountBadge(AppEnergyReport.Empty);
+    private bool _isAppsViewActive;
     private Brush _powerBrush = GreenBrush;
     private Brush _stateBrush = BlueBrush;
     private IReadOnlyList<PowerPoint> _chartSamples = Array.Empty<PowerPoint>();
@@ -59,6 +62,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public event EventHandler? ChartUpdated;
 
     public ObservableCollection<SessionRow> Sessions { get; } = new();
+    public ObservableCollection<AppEnergyRowView> AppEnergyRows { get; } = new();
 
     public string PowerText
     {
@@ -119,6 +123,39 @@ public sealed class MainViewModel : INotifyPropertyChanged
         get => _statusText;
         private set => Set(ref _statusText, value);
     }
+
+    public string AppEnergyCaption
+    {
+        get => _appEnergyCaption;
+        private set => Set(ref _appEnergyCaption, value);
+    }
+
+    public string AppEnergyCountText
+    {
+        get => _appEnergyCountText;
+        private set => Set(ref _appEnergyCountText, value);
+    }
+
+    public bool IsAppsViewActive
+    {
+        get => _isAppsViewActive;
+        set
+        {
+            if (_isAppsViewActive == value)
+            {
+                return;
+            }
+
+            _isAppsViewActive = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SessionsVisibility));
+            OnPropertyChanged(nameof(AppsVisibility));
+        }
+    }
+
+    public Visibility SessionsVisibility => _isAppsViewActive ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility AppsVisibility => _isAppsViewActive ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility AppEnergyEmptyVisibility => AppEnergyRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
     public Brush PowerBrush
     {
@@ -204,11 +241,28 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 $"{session.EnergyWh:0.00} Wh",
                 $"{session.AverageWatts:0.0} W"));
         }
+
+        ApplyAppEnergyReport(report.AppEnergy);
+    }
+
+    private void ApplyAppEnergyReport(AppEnergyReport appEnergy)
+    {
+        AppEnergyCaption = AppEnergyFormatter.FormatBasisCaption(appEnergy);
+        AppEnergyCountText = AppEnergyFormatter.FormatCountBadge(appEnergy);
+
+        AppEnergyRows.Clear();
+        foreach (var row in AppEnergyFormatter.BuildRows(appEnergy))
+        {
+            AppEnergyRows.Add(row);
+        }
+
+        OnPropertyChanged(nameof(AppEnergyEmptyVisibility));
     }
 
     public void RefreshLanguage()
     {
         if (_lastReport is { } report) ApplyReport(report);
+        else ApplyAppEnergyReport(AppEnergyReport.Empty);
         if (_startupError is not null) SetStartupFailure(_startupError);
         else if (_service.Latest is { } status) ApplyStatus(status);
         else
@@ -333,8 +387,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
 
         field = value;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        OnPropertyChanged(propertyName);
     }
+
+    private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
 }
 
 public sealed record SessionRow(

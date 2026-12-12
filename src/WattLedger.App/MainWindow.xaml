@@ -138,8 +138,26 @@
                 </Grid.RowDefinitions>
 
                 <Grid>
-                    <TextBlock Text="{local:Translate Text=&quot;Today's ledger&quot;}" Style="{StaticResource SectionTitle}" />
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="SessionsTabButton"
+                                Content="{local:Translate Text=&quot;Today's ledger&quot;}"
+                                Padding="12,5"
+                                FontSize="12"
+                                Click="SessionsTab_Click" />
+                        <Button x:Name="AppsTabButton"
+                                Content="{local:Translate Text=&quot;Apps (estimated)&quot;}"
+                                Padding="12,5"
+                                FontSize="12"
+                                Margin="0"
+                                Click="AppsTab_Click" />
+                    </StackPanel>
                     <TextBlock Text="{Binding StatusText}"
+                               Visibility="{Binding SessionsVisibility}"
+                               HorizontalAlignment="Right"
+                               VerticalAlignment="Center"
+                               Style="{StaticResource SubtleText}" />
+                    <TextBlock Text="{Binding AppEnergyCountText}"
+                               Visibility="{Binding AppsVisibility}"
                                HorizontalAlignment="Right"
                                VerticalAlignment="Center"
                                Style="{StaticResource SubtleText}" />
@@ -148,6 +166,7 @@
                 <DataGrid x:Name="SessionsGrid" Height="190"
                           Grid.Row="1"
                           Margin="0,8,0,0"
+                          Visibility="{Binding SessionsVisibility}"
                           ItemsSource="{Binding Sessions}">
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="{local:Translate Text=&quot;START&quot;}" Binding="{Binding Start}" Width="90" />
@@ -159,6 +178,59 @@
                         <DataGridTextColumn Header="{local:Translate Text=&quot;AVG W&quot;}" Binding="{Binding Average}" Width="90" />
                     </DataGrid.Columns>
                 </DataGrid>
+
+                <StackPanel x:Name="AppsPanel"
+                            Grid.Row="1"
+                            Margin="0,8,0,0"
+                            Visibility="{Binding AppsVisibility}">
+                    <TextBlock x:Name="AppEnergyCaption"
+                               Text="{Binding AppEnergyCaption}"
+                               Style="{StaticResource SubtleText}"
+                               FontSize="11"
+                               Margin="0,0,0,6" />
+                    <Grid Height="162">
+                        <DataGrid x:Name="AppEnergyGrid"
+                                  ItemsSource="{Binding AppEnergyRows}">
+                            <DataGrid.RowStyle>
+                                <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsUnattributed}" Value="True">
+                                            <Setter Property="Background" Value="{DynamicResource CardAltBrush}" />
+                                            <Setter Property="FontStyle" Value="Italic" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGrid.RowStyle>
+                            <DataGrid.CellStyle>
+                                <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+                                    <Style.Triggers>
+                                        <MultiDataTrigger>
+                                            <MultiDataTrigger.Conditions>
+                                                <Condition Binding="{Binding IsUnattributed}" Value="True" />
+                                                <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource Self}}" Value="False" />
+                                            </MultiDataTrigger.Conditions>
+                                            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}" />
+                                        </MultiDataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </DataGrid.CellStyle>
+                            <DataGrid.Columns>
+                                <DataGridTextColumn Header="{local:Translate Text=&quot;APP&quot;}" Binding="{Binding AppName}" Width="*" />
+                                <DataGridTextColumn Header="{local:Translate Text=&quot;EST. ENERGY&quot;}" Binding="{Binding EnergyText}" Width="110" />
+                                <DataGridTextColumn Header="{local:Translate Text=&quot;SHARE&quot;}" Binding="{Binding ShareText}" Width="100" />
+                                <DataGridTextColumn Header="{local:Translate Text=&quot;CPU TIME&quot;}" Binding="{Binding CpuTimeText}" Width="100" />
+                                <DataGridTextColumn Header="{local:Translate Text=&quot;EST. AVG W&quot;}" Binding="{Binding AverageWattsText}" Width="100" />
+                            </DataGrid.Columns>
+                        </DataGrid>
+                        <TextBlock x:Name="AppEnergyEmptyState"
+                                   Text="{local:Translate Text=&quot;Per-app estimates appear as WattLedger records CPU activity.&quot;}"
+                                   Style="{StaticResource SubtleText}"
+                                   Visibility="{Binding AppEnergyEmptyVisibility}"
+                                   Margin="8,38,8,0"
+                                   VerticalAlignment="Top"
+                                   IsHitTestVisible="False" />
+                    </Grid>
+                </StackPanel>
             </Grid>
         </Border>
 
