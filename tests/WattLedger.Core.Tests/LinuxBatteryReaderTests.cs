@@ -602,6 +602,7 @@ public sealed class LinuxBatteryReaderTests
         public IReadOnlyDictionary<string, double> ReadRawEnergyMilliwatts() => new Dictionary<string, double>();
         public int? ReadBrightness(bool force = false) => null;
         public string? ReadForegroundProcess() => null;
+        public SystemProcessActivitySnapshot ReadProcessActivity() => SystemProcessActivitySnapshot.Unavailable;
         public string GapSessionType => "SleepGap";
         public bool ShouldTrackSessions(BatterySnapshot battery) => shouldTrack(battery);
         public void Dispose() { }

@@ -8,7 +8,7 @@ public sealed record SessionTrackerResult(
 
 public sealed class SessionTracker
 {
-    private static readonly TimeSpan GapThreshold = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan GapThreshold = TimeSpan.FromSeconds(60);
 
     private SampleRecord? _lastSample;
     private SessionBuilder? _current;

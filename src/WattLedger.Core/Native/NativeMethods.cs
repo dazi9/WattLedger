@@ -104,6 +104,15 @@ internal static class NativeMethods
         public uint dwTime;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct FileTime
+    {
+        public uint LowDateTime;
+        public uint HighDateTime;
+
+        public ulong ToUInt64() => ((ulong)HighDateTime << 32) | LowDateTime;
+    }
+
     [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     internal static extern IntPtr SetupDiGetClassDevs(
         ref Guid classGuid,
@@ -199,6 +208,13 @@ internal static class NativeMethods
     [DllImport("kernel32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static extern bool GetSystemPowerStatus(out SYSTEM_POWER_STATUS lpSystemPowerStatus);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static extern bool GetSystemTimes(
+        out FileTime idleTime,
+        out FileTime kernelTime,
+        out FileTime userTime);
 
     [DllImport("user32.dll")]
     internal static extern IntPtr GetForegroundWindow();

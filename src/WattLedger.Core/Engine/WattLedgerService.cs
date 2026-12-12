@@ -2,6 +2,7 @@ using WattLedger.Core.Models;
 using WattLedger.Core.Native;
 using WattLedger.Core.Reporting;
 using WattLedger.Core.Storage;
+using WattLedger.Core.Time;
 
 namespace WattLedger.Core.Engine;
 
@@ -13,6 +14,7 @@ public sealed class WattLedgerService : IDisposable
     private readonly Lazy<EnergyMeterReader> _energyMeter = new(() => new EnergyMeterReader());
     private readonly Lazy<BrightnessReader> _brightnessReader = new(() => new BrightnessReader());
     private readonly SessionTracker _sessionTracker = new();
+    private readonly AppEnergyTracker _appEnergyTracker = new();
     private readonly Queue<SampleRecord> _recentSamples = new();
     private readonly CancellationTokenSource _cts = new();
     private readonly object _sampleGate = new();
@@ -57,6 +59,15 @@ public sealed class WattLedgerService : IDisposable
     public IReadOnlyList<BatteryDeviceSnapshot> ReadBatteryDevices() => _sensors.ReadBatteryDevices();
     public IReadOnlyDictionary<string, double> ReadRawEnergyMilliwatts() => _sensors.ReadRawEnergyMilliwatts();
     public int? ReadBrightnessForDiagnostics() => _sensors.ReadBrightness(force: true);
+
+    public SystemProcessActivitySnapshot ReadProcessActivityForDiagnostics()
+    {
+        lock (_sampleGate)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            return _sensors.ReadProcessActivity();
+        }
+    }
 
     /// <summary>Reads the current sensor state without initializing or writing the ledger.</summary>
     public LedgerStatus ReadStatus()
@@ -195,6 +206,7 @@ public sealed class WattLedgerService : IDisposable
                 var rapl = _sensors.ReadRapl();
                 var brightness = _sensors.ReadBrightness();
                 var foreground = _sensors.ReadForegroundProcess();
+                var activity = _sensors.ReadProcessActivity();
 
                 var sample = new SampleRecord
                 {
@@ -227,13 +239,25 @@ public sealed class WattLedgerService : IDisposable
                 sample = sample with { Id = _database.InsertSample(sample) };
                 if (trackSessions)
                 {
-                    UpdateSessions(sample, _confirmedSuspendResume);
+                    var confirmedSuspend = _confirmedSuspendResume;
+                    UpdateSessions(sample, confirmedSuspend);
                     _confirmedSuspendResume = false;
+                    if (confirmedSuspend)
+                    {
+                        _appEnergyTracker.Reset();
+                    }
+
+                    var appEnergyRecords = _appEnergyTracker.Add(sample, activity);
+                    if (appEnergyRecords.Count > 0)
+                    {
+                        _database.InsertAppEnergy(appEnergyRecords);
+                    }
                 }
                 else
                 {
                     _confirmedSuspendResume = false;
                     CloseCurrentSession();
+                    _appEnergyTracker.Reset();
                     _recentSamples.Clear();
                 }
                 MaybeRecordHealth(battery);
@@ -279,8 +303,12 @@ public sealed class WattLedgerService : IDisposable
     {
         lock (_sampleGate)
         {
-            if (!_disposed && !_stopping) _suspended = true;
-            if (!_disposed && !_stopping) _suspendObserved = true;
+            if (!_disposed && !_stopping)
+            {
+                _suspended = true;
+                _suspendObserved = true;
+                _appEnergyTracker.Reset();
+            }
         }
     }
 
@@ -321,6 +349,15 @@ public sealed class WattLedgerService : IDisposable
 
     public DayReport GetReport(DateOnly date) =>
         ReportBuilder.BuildDay(_database, date);
+
+    public AppEnergyReport GetAppEnergyReport(DateOnly date, bool batteryOnly = true)
+    {
+        var (start, end) = LocalDay.Range(date);
+        return _database.GetAppEnergyReport(start, end, batteryOnly);
+    }
+
+    public AppEnergyReport GetAppEnergyReport(DateTimeOffset from, DateTimeOffset to, bool batteryOnly = true) =>
+        _database.GetAppEnergyReport(from, to, batteryOnly);
 
     public IReadOnlyList<SessionRecord> GetSessions(DateTimeOffset from, DateTimeOffset to) =>
         _database.GetSessions(from, to);
@@ -434,17 +471,21 @@ public sealed class WattLedgerService : IDisposable
 
     private void CloseCurrentSession()
     {
-        try
+        lock (_sampleGate)
         {
-            var result = _sessionTracker.Close();
-            foreach (var session in result.Completed)
+            _appEnergyTracker.Reset();
+            try
             {
-                _database.UpsertSession(session);
+                var result = _sessionTracker.Close();
+                foreach (var session in result.Completed)
+                {
+                    _database.UpsertSession(session);
+                }
             }
-        }
-        catch (Exception ex)
-        {
-            Error?.Invoke(this, ex.Message);
+            catch (Exception ex)
+            {
+                Error?.Invoke(this, ex.Message);
+            }
         }
     }
 

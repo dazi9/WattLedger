@@ -114,6 +114,24 @@ public sealed class LedgerDatabase
             );
 
             CREATE INDEX IF NOT EXISTS ix_health_ts ON battery_health(ts);
+
+            CREATE TABLE IF NOT EXISTS app_energy (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                start_ts INTEGER NOT NULL,
+                end_ts INTEGER NOT NULL,
+                power_state TEXT NOT NULL,
+                app_name TEXT NOT NULL,
+                cpu_seconds REAL NOT NULL,
+                io_read_bytes INTEGER NULL,
+                io_write_bytes INTEGER NULL,
+                estimated_wh REAL NOT NULL,
+                pool_wh REAL NOT NULL,
+                total_wh REAL NOT NULL,
+                basis TEXT NOT NULL,
+                is_unattributed INTEGER NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS ix_app_energy_range ON app_energy(start_ts, end_ts);
             """;
         command.ExecuteNonQuery();
     }
@@ -450,6 +468,237 @@ public sealed class LedgerDatabase
         command.ExecuteNonQuery();
     }
 
+    public void InsertAppEnergy(IReadOnlyList<AppEnergyRecord> records)
+    {
+        if (records.Count == 0)
+        {
+            return;
+        }
+
+        using var connection = Open();
+        using var transaction = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            INSERT INTO app_energy (
+                start_ts, end_ts, power_state, app_name, cpu_seconds,
+                io_read_bytes, io_write_bytes, estimated_wh, pool_wh,
+                total_wh, basis, is_unattributed)
+            VALUES (
+                $start_ts, $end_ts, $power_state, $app_name, $cpu_seconds,
+                $io_read_bytes, $io_write_bytes, $estimated_wh, $pool_wh,
+                $total_wh, $basis, $is_unattributed);
+            """;
+
+        var pStart = command.Parameters.Add("$start_ts", SqliteType.Integer);
+        var pEnd = command.Parameters.Add("$end_ts", SqliteType.Integer);
+        var pPowerState = command.Parameters.Add("$power_state", SqliteType.Text);
+        var pAppName = command.Parameters.Add("$app_name", SqliteType.Text);
+        var pCpuSeconds = command.Parameters.Add("$cpu_seconds", SqliteType.Real);
+        var pIoRead = command.Parameters.Add("$io_read_bytes", SqliteType.Integer);
+        var pIoWrite = command.Parameters.Add("$io_write_bytes", SqliteType.Integer);
+        var pEstimatedWh = command.Parameters.Add("$estimated_wh", SqliteType.Real);
+        var pPoolWh = command.Parameters.Add("$pool_wh", SqliteType.Real);
+        var pTotalWh = command.Parameters.Add("$total_wh", SqliteType.Real);
+        var pBasis = command.Parameters.Add("$basis", SqliteType.Text);
+        var pIsUnattributed = command.Parameters.Add("$is_unattributed", SqliteType.Integer);
+
+        foreach (var record in records)
+        {
+            pStart.Value = record.Start.ToUnixTimeMilliseconds();
+            pEnd.Value = record.End.ToUnixTimeMilliseconds();
+            pPowerState.Value = record.PowerState;
+            pAppName.Value = record.AppName;
+            pCpuSeconds.Value = record.CpuSeconds;
+            pIoRead.Value = record.IoReadBytes.HasValue ? record.IoReadBytes.Value : DBNull.Value;
+            pIoWrite.Value = record.IoWriteBytes.HasValue ? record.IoWriteBytes.Value : DBNull.Value;
+            pEstimatedWh.Value = record.EstimatedWh;
+            pPoolWh.Value = record.PoolWh;
+            pTotalWh.Value = record.TotalWh;
+            pBasis.Value = record.Basis;
+            pIsUnattributed.Value = record.IsUnattributed ? 1 : 0;
+            command.ExecuteNonQuery();
+        }
+
+        transaction.Commit();
+    }
+
+    public IReadOnlyList<AppEnergyRecord> GetAppEnergyRecords(DateTimeOffset from, DateTimeOffset to)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT id, start_ts, end_ts, power_state, app_name, cpu_seconds,
+                   io_read_bytes, io_write_bytes, estimated_wh, pool_wh,
+                   total_wh, basis, is_unattributed
+            FROM app_energy
+            WHERE end_ts >= $from AND start_ts <= $to
+            ORDER BY start_ts, id;
+            """;
+        command.Parameters.AddWithValue("$from", from.ToUnixTimeMilliseconds());
+        command.Parameters.AddWithValue("$to", to.ToUnixTimeMilliseconds());
+
+        var results = new List<AppEnergyRecord>();
+        using var reader = command.ExecuteReader();
+        while (reader.Read())
+        {
+            results.Add(new AppEnergyRecord
+            {
+                Id = reader.GetInt64(0),
+                Start = DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(1)),
+                End = DateTimeOffset.FromUnixTimeMilliseconds(reader.GetInt64(2)),
+                PowerState = reader.GetString(3),
+                AppName = reader.GetString(4),
+                CpuSeconds = reader.GetDouble(5),
+                IoReadBytes = GetNullableLong(reader, 6),
+                IoWriteBytes = GetNullableLong(reader, 7),
+                EstimatedWh = reader.GetDouble(8),
+                PoolWh = reader.GetDouble(9),
+                TotalWh = reader.GetDouble(10),
+                Basis = reader.GetString(11),
+                IsUnattributed = reader.GetInt32(12) != 0
+            });
+        }
+
+        return results;
+    }
+
+    public AppEnergyReport GetAppEnergyReport(DateTimeOffset from, DateTimeOffset to, bool batteryOnly = true)
+    {
+        if (to <= from)
+        {
+            return new AppEnergyReport { BatteryOnly = batteryOnly };
+        }
+
+        var raw = GetAppEnergyRecords(from, to);
+        var clipped = new List<AppEnergyRecord>(raw.Count);
+        foreach (var record in raw)
+        {
+            var sliced = ClipAppEnergy(record, from, to);
+            if (sliced is not null)
+            {
+                clipped.Add(sliced);
+            }
+        }
+
+        if (clipped.Count == 0)
+        {
+            return new AppEnergyReport { BatteryOnly = batteryOnly };
+        }
+
+        List<AppEnergyRecord> included;
+        var effectiveBatteryOnly = batteryOnly;
+        var includesAcFallback = false;
+
+        if (batteryOnly)
+        {
+            var batteryRecords = clipped
+                .Where(r => string.Equals(r.PowerState, "Battery", StringComparison.Ordinal))
+                .ToList();
+            if (batteryRecords.Count > 0)
+            {
+                included = batteryRecords;
+            }
+            else
+            {
+                included = clipped;
+                effectiveBatteryOnly = false;
+                includesAcFallback = true;
+            }
+        }
+        else
+        {
+            included = clipped;
+        }
+
+        var durationSeconds = ComputeMergedDurationSeconds(included);
+        var durationHours = durationSeconds / 3600.0;
+
+        var byApp = new Dictionary<string, AppEnergySummaryAccumulator>(StringComparer.OrdinalIgnoreCase);
+        var reportBases = new HashSet<string>(StringComparer.Ordinal);
+        var unattributedWh = 0.0;
+        var unattributedCpuSeconds = 0.0;
+
+        foreach (var record in included)
+        {
+            if (!string.IsNullOrWhiteSpace(record.Basis) &&
+                !string.Equals(record.Basis, AppEnergyBasis.None, StringComparison.Ordinal))
+            {
+                reportBases.Add(record.Basis);
+            }
+
+            if (record.IsUnattributed)
+            {
+                unattributedWh += record.EstimatedWh;
+                unattributedCpuSeconds += record.CpuSeconds;
+                continue;
+            }
+
+            if (!byApp.TryGetValue(record.AppName, out var accumulator))
+            {
+                accumulator = new AppEnergySummaryAccumulator(record.AppName);
+                byApp[record.AppName] = accumulator;
+            }
+
+            accumulator.Add(record);
+        }
+
+        var attributedWh = byApp.Values.Sum(a => a.EstimatedWh);
+        var totalEstimatedWh = attributedWh + unattributedWh;
+        var totalCpuSeconds = byApp.Values.Sum(a => a.CpuSeconds) + unattributedCpuSeconds;
+
+        var apps = byApp.Values
+            .Select(acc => new AppEnergySummary
+            {
+                AppName = acc.CanonicalName,
+                EstimatedWh = acc.EstimatedWh,
+                AverageWatts = durationHours > 0 ? acc.EstimatedWh / durationHours : 0.0,
+                SharePercent = totalEstimatedWh > 0 ? acc.EstimatedWh / totalEstimatedWh * 100.0 : 0.0,
+                CpuSeconds = acc.CpuSeconds,
+                CpuSharePercent = totalCpuSeconds > 0 ? acc.CpuSeconds / totalCpuSeconds * 100.0 : 0.0,
+                IoReadBytes = acc.IoReadBytes,
+                IoWriteBytes = acc.IoWriteBytes,
+                SampleCount = acc.SampleCount,
+                Basis = ResolveBasis(acc.Bases),
+                IsUnattributed = false
+            })
+            .OrderByDescending(a => a.EstimatedWh)
+            .ThenByDescending(a => a.CpuSeconds)
+            .ThenBy(a => a.AppName, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        return new AppEnergyReport
+        {
+            Apps = apps,
+            TotalEstimatedWh = totalEstimatedWh,
+            AttributedWh = attributedWh,
+            UnattributedWh = unattributedWh,
+            UnattributedCpuSeconds = unattributedCpuSeconds,
+            TotalCpuSeconds = totalCpuSeconds,
+            DurationSeconds = durationSeconds,
+            Basis = ResolveBasis(reportBases),
+            BatteryOnly = effectiveBatteryOnly,
+            IncludesAcActivityFallback = includesAcFallback
+        };
+    }
+
+    public long GetAppEnergyRowCount()
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT COUNT(*) FROM app_energy;";
+        return Convert.ToInt64(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+    }
+
+    public void PruneAppEnergy(DateTimeOffset before)
+    {
+        using var connection = Open();
+        using var command = connection.CreateCommand();
+        command.CommandText = "DELETE FROM app_energy WHERE end_ts < $before;";
+        command.Parameters.AddWithValue("$before", before.ToUnixTimeMilliseconds());
+        command.ExecuteNonQuery();
+    }
+
     private SqliteConnection Open()
     {
         var directory = Path.GetDirectoryName(DatabasePath);
@@ -572,4 +821,147 @@ public sealed class LedgerDatabase
 
     private static string? GetNullableString(SqliteDataReader reader, int ordinal) =>
         reader.IsDBNull(ordinal) ? null : reader.GetString(ordinal);
+
+    private static AppEnergyRecord? ClipAppEnergy(AppEnergyRecord record, DateTimeOffset from, DateTimeOffset to)
+    {
+        var totalSeconds = (record.End - record.Start).TotalSeconds;
+        if (totalSeconds <= 0 || to <= from)
+        {
+            return null;
+        }
+
+        var start = record.Start < from ? from : record.Start;
+        var end = record.End > to ? to : record.End;
+        if (end <= start)
+        {
+            return null;
+        }
+
+        var overlapFraction = (end - start).TotalSeconds / totalSeconds;
+        if (overlapFraction <= 0)
+        {
+            return null;
+        }
+
+        return record with
+        {
+            Start = start,
+            End = end,
+            CpuSeconds = record.CpuSeconds * overlapFraction,
+            EstimatedWh = record.EstimatedWh * overlapFraction,
+            PoolWh = record.PoolWh * overlapFraction,
+            TotalWh = record.TotalWh * overlapFraction,
+            IoReadBytes = ProrateLong(record.IoReadBytes, overlapFraction),
+            IoWriteBytes = ProrateLong(record.IoWriteBytes, overlapFraction)
+        };
+    }
+
+    private static long? ProrateLong(long? value, double fraction)
+    {
+        if (value is null)
+        {
+            return null;
+        }
+
+        return fraction >= 1.0 ? value.Value : (long)Math.Round(value.Value * fraction);
+    }
+
+    private static double ComputeMergedDurationSeconds(IReadOnlyList<AppEnergyRecord> records)
+    {
+        if (records.Count == 0)
+        {
+            return 0.0;
+        }
+
+        var spans = records
+            .Select(r => (r.Start, r.End))
+            .OrderBy(s => s.Start)
+            .ThenBy(s => s.End)
+            .ToArray();
+
+        var totalSeconds = 0.0;
+        var currentStart = spans[0].Start;
+        var currentEnd = spans[0].End;
+
+        for (var i = 1; i < spans.Length; i++)
+        {
+            var (start, end) = spans[i];
+            if (start <= currentEnd)
+            {
+                if (end > currentEnd)
+                {
+                    currentEnd = end;
+                }
+            }
+            else
+            {
+                totalSeconds += (currentEnd - currentStart).TotalSeconds;
+                currentStart = start;
+                currentEnd = end;
+            }
+        }
+
+        totalSeconds += (currentEnd - currentStart).TotalSeconds;
+        return totalSeconds;
+    }
+
+    private static string ResolveBasis(HashSet<string> bases)
+    {
+        if (bases.Count == 0)
+        {
+            return AppEnergyBasis.None;
+        }
+
+        return bases.Count == 1 ? bases.First() : AppEnergyBasis.Mixed;
+    }
+
+    private sealed class AppEnergySummaryAccumulator
+    {
+        private double _bestEstimatedWh = -1.0;
+        private double _bestCpuSeconds = -1.0;
+
+        public AppEnergySummaryAccumulator(string initialName)
+        {
+            CanonicalName = initialName;
+        }
+
+        public string CanonicalName { get; private set; }
+        public double EstimatedWh { get; private set; }
+        public double CpuSeconds { get; private set; }
+        public long? IoReadBytes { get; private set; }
+        public long? IoWriteBytes { get; private set; }
+        public int SampleCount { get; private set; }
+        public HashSet<string> Bases { get; } = new(StringComparer.Ordinal);
+
+        public void Add(AppEnergyRecord record)
+        {
+            if (record.EstimatedWh > _bestEstimatedWh ||
+                (record.EstimatedWh == _bestEstimatedWh && record.CpuSeconds > _bestCpuSeconds))
+            {
+                CanonicalName = record.AppName;
+                _bestEstimatedWh = record.EstimatedWh;
+                _bestCpuSeconds = record.CpuSeconds;
+            }
+
+            EstimatedWh += record.EstimatedWh;
+            CpuSeconds += record.CpuSeconds;
+            SampleCount++;
+
+            if (record.IoReadBytes.HasValue)
+            {
+                IoReadBytes = (IoReadBytes ?? 0) + record.IoReadBytes.Value;
+            }
+
+            if (record.IoWriteBytes.HasValue)
+            {
+                IoWriteBytes = (IoWriteBytes ?? 0) + record.IoWriteBytes.Value;
+            }
+
+            if (!string.IsNullOrWhiteSpace(record.Basis) &&
+                !string.Equals(record.Basis, AppEnergyBasis.None, StringComparison.Ordinal))
+            {
+                Bases.Add(record.Basis);
+            }
+        }
+    }
 }
