@@ -43,11 +43,13 @@ The counters report **milliwatts**; WattLedger converts them to watts. Uncore is
 uncore = max(0, package - cpu - gpu - dram)
 ```
 
+On Linux, WattLedger checks `/sys/class/powercap/intel-rapl*` without elevating privileges. When the `energy_uj` and `max_energy_range_uj` files are readable by the current user, it reads package, core (`PP0`), uncore, and DRAM energy counters, differentiates consecutive readings over elapsed time to derive watts, and accounts for counter wrap-around using `max_energy_range_uj`. On most unprivileged Linux kernels, `powercap` energy files are restricted to `root` by default; when access is denied or domains are absent, WattLedger cleanly reports Linux RAPL as unavailable rather than failing or fabricating values.
+
 RAPL is a hardware energy counter, not a model. It still has limitations: it covers the CPU package, not the display, SSD, Wi-Fi, VRM losses, or the rest of the platform. That is why the battery discharge rate remains the primary total.
 
 ### Display brightness and foreground process
 
-Brightness is read from `root\wmi` `WmiMonitorBrightness` at most once per minute. The foreground process is read from `GetForegroundWindow` / `GetWindowThreadProcessId`. Neither is used for energy accounting in v0.1; they are context for later per-app estimates.
+Brightness is read from `root\wmi` `WmiMonitorBrightness` at most once per minute. The foreground process is read from `GetForegroundWindow` / `GetWindowThreadProcessId`. Neither is used as an energy source; they remain contextual metadata on Windows (unavailable on Linux), while per-app estimated attribution uses per-process CPU time deltas (see Section 8).
 
 ## 2. Sampling
 
@@ -123,7 +125,7 @@ The sampler must have capacity readings before and after a gap to calculate a ca
 - **Average standby watts** — standby Wh / standby hours.
 - **Battery health** — `FullChargedCapacity / DesignedCapacity`, if both are known.
 
-Daily reports use the local calendar day as a half-open interval `[local midnight, next local midnight)`. Sessions that cross midnight are clipped to each day and their duration, energy and capacity values are prorated; a session is never counted in full on two days. The next midnight is resolved independently from the current one so daylight-saving days are 23 or 25 hours long. The session ledger still stores each underlying sample/session once; only the day view is split.
+Daily reports use the local calendar day as a half-open interval `[local midnight, next local midnight)`. Sessions and `app_energy` intervals that cross midnight are clipped to each day and their duration, CPU/I/O, energy, and capacity values are prorated; an interval is never counted in full on two days. The next midnight is resolved independently from the current one so daylight-saving days are 23 or 25 hours long. The underlying ledger still stores each sample, session, and `app_energy` row once; only the day view is split. `wattledger today`, `wattledger report`, and Markdown/JSON exports include a compact per-app estimated summary when `app_energy` data exists for the period.
 
 Timestamps are stored as UTC milliseconds. The UI and Markdown report convert to local time; CSV exports both `timestamp_local` and `timestamp_utc`.
 
@@ -143,7 +145,7 @@ These are power-rate estimates. They do not apply the ledger's capacity-delta fa
 2. **Capacity is quantized.** Many batteries update `RemainingCapacity` in 1% steps. Over a 5-second interval this can look like zero change; over minutes it is useful for calibration.
 3. **RAPL is package-only.** It does not include the display, storage, network, or VRM losses. Use it for breakdown and trends, not as the total.
 4. **Sampling gaps can be ambiguous.** A gap over 60 seconds retains Windows `ModernStandby` for compatibility. Linux notes a confirmed suspend/resume only when both logind events are observed and accepts any positive gap, including 60 seconds or less; unconfirmed gaps require more than 60 seconds and remain inferred. A paused process or scheduling delay can also cause an inferred gap. If capacity is missing, the existing session schema stores 0 Wh, but the note and report mark energy as unavailable/partial.
-5. **Per-app attribution is not implemented yet.** A future implementation would estimate CPU/GPU shares and label them as estimates; it is not a feature of the current v0.2.x release.
+5. **Per-app energy is an estimate, not a measured per-app wattage.** Operating systems do not expose exact per-process power meters without drivers or hardware instrumentation. CPU-time-share attribution cannot isolate per-process GPU, display backlight, DRAM bandwidth, storage, network, or voltage-regulator costs, and short-lived processes that exit between samples are unobserved. Those costs remain in **Unattributed / platform**. When RAPL is unavailable on battery (`battery_cpu_share`), total battery discharge is apportioned by active CPU time share, which can over-attribute CPU-active apps during display- or GPU-dominated workloads. Every CLI table, export, and desktop view labels the attribution basis explicitly.
 
 ## 7. Validation
 
@@ -152,6 +154,7 @@ The project's test suite covers:
 - trapezoidal integration, including one-sided samples and charging;
 - capacity-delta fallback;
 - session transitions between AC, charging, battery, and standby;
+- per-app CPU-share attribution bases, PID-reuse handling, gap resets, and midnight clipping;
 - close/flush behavior.
 
 For hardware validation, compare a controlled run against:
@@ -168,14 +171,45 @@ dotnet run --project src/WattLedger.Cli -- diag
 
 and open an issue with the output (review it for personal data first).
 
-## 8. Future per-app attribution
+## 8. Per-app estimated attribution
 
-A possible future approach, not implemented in the current release:
+WattLedger v0.3.0 implements conservative, local-only per-app estimated energy attribution without kernel drivers or elevated privileges.
 
-1. Sample each process's CPU time delta (`GetProcessTimes`) at the same cadence as the system sampler.
-2. Attribute CPU package power (`PP0`) proportionally to CPU time.
-3. Attribute GPU power using per-process GPU Engine counters where available.
-4. Keep display, storage, network, and platform power in an "unattributed" bucket.
-5. Label the result **estimated** everywhere; never present it as a measured per-app wattage.
+### Process sampling
 
-This is deliberately conservative: a useful estimate with an honest error bar is better than a fake precise number.
+Process CPU counters are sampled on the same cadence as the system sampler:
+
+- **Linux:** reads aggregate active CPU ticks from `/proc/stat` and per-process `utime + stime` plus process start-time ticks from `/proc/<pid>/stat` (parsing `comm` via the final `)` so process names containing spaces or parentheses are handled safely). Pairing `(pid, start_time_ticks)` detects PID reuse so a recycled PID never produces a bogus CPU delta. Optional read/write byte counters from `/proc/<pid>/io` are read when permitted for the current user and omitted cleanly when access is denied.
+- **Windows:** reads system CPU times via `GetSystemTimes` and per-process CPU time via `Process` APIs, guarding against PID reuse and gracefully skipping protected system processes that cannot be queried without admin rights.
+- **Data stored:** only process names and numeric CPU, I/O, and estimated energy counters are stored locally in the SQLite `app_energy` table. Command-line arguments, window titles, URLs, and document or file paths are never collected.
+
+### Attribution bases
+
+Each interval is assigned one explicit attribution basis; bases are never silently mixed or presented as measured per-app wattage:
+
+1. **`rapl_cpu`** — used when CPU package core RAPL (`PP0`) is readable (Windows Energy Meter or Linux `/sys/class/powercap/intel-rapl*` when readable by the current user). Let `E_cpu` be the interval's CPU package energy (`PP0`, in Wh), `Δcpu_app` be the summed active CPU time delta for an application name during the interval, and `Δcpu_system_active` be the system active CPU time delta:
+
+   ```
+   share_app = Δcpu_app / max(Δcpu_system_active, Σ Δcpu_app)
+   E_app     = E_cpu * share_app
+   ```
+
+   Taking `max(Δcpu_system_active, Σ Δcpu_app)` keeps summed app shares within 100% even if per-process reads skew slightly against the system counter. Display, GPU, DRAM, uncore, storage, network, VRM losses, kernel/idle work, and short-lived or unobserved processes remain in **Unattributed / platform**.
+2. **`battery_cpu_share`** — used on battery (`Battery` state) when RAPL is unavailable (the default on unprivileged Linux kernels where `powercap` is root-only). Total battery discharge energy `E_battery` for the interval is apportioned by the same active CPU share:
+
+   ```
+   share_app = Δcpu_app / max(Δcpu_system_active, Σ Δcpu_app)
+   E_app     = E_battery * share_app
+   ```
+
+   Results are explicitly labeled as a **battery CPU-share estimate** rather than measured app wattage or RAPL CPU energy. Kernel, idle, and short-lived/unobserved process shares remain in **Unattributed / platform**.
+3. **`cpu_activity_only`** — used on `AC` or `Charging` when RAPL is unavailable. WattLedger records measured CPU activity without fabricating watt-hours.
+
+### Reconciliation, gaps, and day boundaries
+
+- **Unattributed / platform bucket:** for every interval with an energy budget (`rapl_cpu` or `battery_cpu_share`), the remainder `max(0, E_budget - Σ E_app)` is explicitly retained in **Unattributed / platform** so per-app estimates plus the unattributed bucket reconcile cleanly against the interval's energy total.
+- **Gap and state resets:** sampling gaps longer than 60 seconds, suspend/resume boundaries (`ModernStandby` / `SleepGap`), and `Unknown` power states reset process-sampler continuity and emit zero attributed rows for the gap.
+- **Midnight clipping:** daily summaries (`wattledger apps`, `today`, `report`, and the desktop `Apps (estimated)` view) clip midnight-crossing `app_energy` rows to `[local midnight, next local midnight)` and prorate duration, CPU/I/O counters, and estimated Wh proportionally, matching `SessionSlicer`.
+- **Current boundary:** per-process GPU engine counters are not yet attributed; GPU draw remains in **Unattributed / platform**. All CLI output, exports, and desktop views label per-app values **estimated** alongside their attribution basis.
+
+This design is deliberately conservative: a transparent estimate with an explicit basis and unattributed remainder is better than a fabricated precise number.

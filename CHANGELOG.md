@@ -4,29 +4,41 @@ All notable changes to WattLedger are documented here. The format is based on [K
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-12
+
 ### Added
 
-- English / Simplified Chinese desktop language selection with a saved System mode and live chart, ledger, tray and error-context updates.
-- Native Wayland pointer-gestures pinch support through a pinned source-built Avalonia backend; fractional wheel and Windows native zoom translation share bounded scaling.
-
+- Per-app estimated energy attribution across Core, Linux, and Windows:
+  - Samples per-process CPU time deltas without root/admin rights or kernel drivers: Linux reads `/proc/stat`, `/proc/<pid>/stat` (tracking start-time ticks to detect PID reuse and safely parsing process names containing spaces or parentheses), and optional `/proc/<pid>/io` where readable; Windows reads `GetSystemTimes` and process CPU time via `Process` APIs while skipping protected system processes cleanly.
+  - Stores only process names and numeric CPU, I/O, and estimated energy counters locally in a new SQLite `app_energy` table — no command-line arguments, window titles, URLs, or document paths.
+  - Separates three explicit attribution bases that are never silently mixed: `rapl_cpu` (apportioning CPU package RAPL `PP0` by active CPU share while keeping display, GPU, DRAM, uncore, storage, network, VRM, and unobserved/short-lived work in `Unattributed / platform`), `battery_cpu_share` (apportioning battery discharge by active CPU share when RAPL is unavailable on battery, with kernel/idle/short-lived work in `Unattributed / platform`), and `cpu_activity_only` (recording measured CPU activity on AC/Charging when RAPL is unavailable without fabricating watt-hours).
+  - Resets attribution continuity across sampling gaps (`> 60s`), suspend/resume boundaries, and `Unknown` power states, and clips/prorates midnight-crossing `app_energy` intervals to local calendar days matching `SessionSlicer`.
+- Linux unprivileged RAPL reader (`/sys/class/powercap/intel-rapl*`) automatically reading package, core, uncore, and DRAM energy counters with wrap-around handling when readable by the current user, and cleanly reporting unavailable when permission is denied.
+- CLI: `wattledger apps [--date yyyy-MM-dd] [--all] [--top N] [--csv <path>]` command; compact `Top apps (estimated)` summaries in `today` and `report` when data exists; `app_energy` row counts and process-sampler status in `diag`; per-app estimated entries in Markdown and JSON exports.
+- Desktop (Linux Avalonia and Windows WPF): compact two-view toggle in the ledger card (`Today's ledger` | `Apps (estimated)`) with live English / Simplified Chinese localization, attribution-basis caption, and explicit `Unattributed / platform` row.
+- Native Wayland backend on Linux (PR #10, Avalonia 12.1.4): `--backend auto|wayland|x11` option, `WATTLEDGER_BACKEND` environment variable, explicit Wayland/EGL runtime dependencies in the `.deb` package, and actionable backend startup errors.
+- Native Wayland two-finger touchpad pinch support via a pinned, source-built Avalonia backend (`third_party/Avalonia.Wayland/`, confirmed on local Ubuntu 24.04 GNOME Wayland), plus Windows Ctrl+wheel and touch gesture scaling sharing bounded scale conversion.
+- Live English / Simplified Chinese desktop localization with a saved `System` mode in `preferences.json` and live chart, ledger, tray, and error-context updates.
+- Complete Simplified Chinese documentation (`README.zh-CN.md`) alongside rewritten positioning and technical documentation in `README.md`.
 - Chart boundary status on Windows matching Linux ("At the earliest recorded data", "At the latest recorded data", "All today's data fits; zoom in to pan", "Earlier and later data available").
-- Headless chart test covering the new click/drag follow-live rule; state-machine test documenting that drag-origin panning keeps follow-live until the control stops it.
+- Headless chart test covering the click/drag follow-live rule; state-machine test documenting that drag-origin panning keeps follow-live until the control stops it.
+- Offline `--manifest-only` verification mode in `third_party/Avalonia.Wayland/verify-source.py`.
 
 ### Changed
 
-- Compact desktop controls: Pan/Select selector, zoom, follow-live and More menu; collapsible manual selection and one Application menu for less frequent actions.
-
+- Compact desktop controls: Pan/Select selector, zoom, follow-live, and More menu; collapsible manual selection and one Application menu for less frequent actions.
 - A plain click in pan mode no longer pauses follow-live on either desktop; the first actual drag movement pauses it, and the Windows and Linux charts share this rule.
 - Manually entered selection ranges crossing midnight are rejected with an explicit same-day explanation on both desktops (previously Linux rejected them with a generic message and the limitation was undocumented).
-- The Linux chart now delegates its viewport, follow-live and selection transitions to the shared `ChartInteractionState`; the platform control only translates pointer/keyboard events and renders the result.
+- The Linux chart now delegates its viewport, follow-live, and selection transitions to the shared `ChartInteractionState`; the platform control only translates pointer/keyboard events and renders the result.
 - Daily report boundaries use timezone-aware local midnights, so daylight-saving days are 23 or 25 hours long instead of always 24.
+- Release packaging (`tools/package-linux.sh` and `.github/workflows/package.yml`): stamps release versions into published binaries, supports `--version` / `WATTLEDGER_VERSION` override in `package-linux.sh`, strips/disables `.pdb` debug symbols from release packages, and bundles `LICENSE` and `THIRD_PARTY_NOTICES.md` into release `.zip` archives.
 
 ### Fixed
 
 - Windows: the chart no longer rebuilds pens and looks up theme resources on every rendered frame (render assets are cached per layout and frozen); system-preference changes unrelated to appearance no longer re-apply the theme; post-await startup logic stays inside the guarded startup path; logoff/shutdown run the same stop path as an explicit exit; waiting for report/export work on exit is bounded to 5 seconds; `ExitApplication` can no longer skip `Shutdown` when cleanup throws.
 - Linux: hover movement only repaints when the hovered sample changes; horizontal wheel panning clamps large deltas the same way zooming does.
 - Theme preference saving tolerates unreadable settings files on all platforms and documents the non-atomic overwrite boundary on Unix.
-- Daily reports and daily summaries clip sessions at local midnight and prorate duration, energy and capacity values, so a session crossing midnight is no longer counted in full on both days or attributed entirely to its start date.
+- Daily reports and daily summaries clip sessions at local midnight and prorate duration, energy, and capacity values, so a session crossing midnight is no longer counted in full on both days or attributed entirely to its start date.
 - `GetSamples(..., maxPoints)` now returns at most the requested number of samples and keeps the first and last points.
 
 ## [0.2.0] - 2026-10-24

@@ -6,7 +6,7 @@ English · [简体中文](README.zh-CN.md)
 
 WattLedger records how much energy your battery actually delivers, separates active use from sleep, breaks system power down into package / CPU / GPU / DRAM where the hardware exposes it, and keeps a long-term battery-health history. No kernel driver, no administrator rights for basic battery readings, no network, no telemetry.
 
-Current source: **0.2.1** · [Changelog](CHANGELOG.md) · [Releases](https://github.com/dazi9/WattLedger/releases)
+Current source: **0.3.0** · [Changelog](CHANGELOG.md) · [Releases](https://github.com/dazi9/WattLedger/releases)
 
 ![WattLedger dashboard with synthetic demonstration data](docs/screenshot.png)
 
@@ -21,10 +21,11 @@ WattLedger is deliberately narrow:
 - **Live power:** battery discharge/charge watts, voltage, remaining energy, time left.
 - **Energy accounting:** trapezoidal integration of battery power, calibrated against the battery's remaining-capacity counter.
 - **Session ledger:** AC, charging, battery and Modern Standby segments with start/end percentage, duration, Wh and average watts.
-- **Hardware breakdown:** Windows Energy Meter (RAPL) counters for package, CPU, GPU and DRAM power on supported Intel/AMD machines.
+- **Hardware breakdown:** package, CPU, GPU and DRAM power from Windows Energy Meter (RAPL) on supported Intel/AMD machines, and Linux `/sys/class/powercap/intel-rapl*` counters when readable by the current user.
+- **Per-app energy (estimated):** CPU-time-share estimates from `/proc` (Linux) and process CPU counters (Windows) without drivers or admin rights, explicitly labeled by attribution basis (`rapl_cpu`, `battery_cpu_share`, or `cpu_activity_only`) with an `Unattributed / platform` bucket.
 - **Battery health:** design capacity, full-charge capacity, cycle count and stored health history.
 - **Long-term history:** SQLite, local-only, exportable to CSV, JSON or Markdown.
-- **Desktop app + CLI:** a WPF dashboard on Windows, an Avalonia desktop app on Linux, and a scriptable command-line interface.
+- **Desktop app + CLI:** a WPF dashboard on Windows and an Avalonia desktop app on Linux (both with a `Today's ledger` | `Apps (estimated)` ledger toggle), plus a scriptable command-line interface.
 - **English and Simplified Chinese UI:** choose System, English or 简体中文 in the footer; the choice persists across restarts.
 
 ### How it compares
@@ -36,9 +37,9 @@ WattLedger is deliberately narrow:
 | MSI Afterburner | GPU-centric | no | no | no | yes |
 | Powir | no | battery report | no | no | yes |
 | Watt's Left | yes | 30 min | no | no | yes |
-| **WattLedger** | **yes** | **yes** | **yes** | planned | **yes** |
+| **WattLedger** | **yes** | **yes** | **yes** | **estimated** | **yes** |
 
-Third-party rows summarize public documentation; check current versions before relying on them.
+Per-app energy is an explicit CPU-time-share estimate (apportioning CPU RAPL or battery discharge, or recording CPU activity only when neither applies), never presented as measured per-app wattage; display, GPU, platform overhead, and short-lived processes stay in `Unattributed / platform`. Third-party rows summarize public documentation; check current versions before relying on them.
 
 ## Requirements
 
@@ -67,8 +68,11 @@ dotnet run --project src/WattLedger.Cli -- status
 # Record continuously (Ctrl+C to stop)
 dotnet run --project src/WattLedger.Cli -- watch
 
-# Today's ledger
+# Today's ledger (includes a compact Top apps summary when data exists)
 dotnet run --project src/WattLedger.Cli -- today
+
+# Per-app estimated energy (optional: --date yyyy-MM-dd, --all, --top N, --csv <path>)
+dotnet run --project src/WattLedger.Cli -- apps
 
 # JSON / Markdown / CSV export
 dotnet run --project src/WattLedger.Cli -- export --format md --output report.md
@@ -115,7 +119,7 @@ Reports and exports run in the background. Chart history loads incrementally, an
 
 Linux battery values are read from kernel sysfs and converted from its micro-units to WattLedger's internal mWh, mW and mV units. Missing sysfs values remain unavailable. A missing or zero `power_now` falls back to usable `current_now` and voltage. When a battery reports no usable rate, WattLedger estimates energy from capacity changes; quantization and firmware update cadence can make short intervals appear as zero.
 
-Linux does not provide RAPL, brightness or foreground-process readings. A `SleepGap` is timestamp-detected; when logind suspend and resume events are both observed, its note records that confirmation, otherwise it remains explicitly inferred. Missing capacity is marked as unavailable, and report summaries flag standby energy as partial.
+Linux automatically reads RAPL counters from `/sys/class/powercap/intel-rapl*` (package, core, uncore, and DRAM, with counter wrap-around handling) when readable by the current user, and cleanly reports them unavailable when kernel permissions restrict `powercap` to root (the default on most unprivileged systems). Per-app estimates read `/proc/stat`, `/proc/<pid>/stat`, and optional readable `/proc/<pid>/io` without elevated privileges; display brightness and foreground-window tracking remain unavailable on Linux. A `SleepGap` is timestamp-detected; when logind suspend and resume events are both observed, its note records that confirmation, otherwise it remains explicitly inferred. Missing capacity is marked as unavailable, and report summaries flag standby energy as partial.
 
 Basic live readings and UI startup have been checked on Ubuntu 24.04.5 GNOME. Per-model sensor coverage and suspend behavior are tracked in [supported hardware](docs/supported-hardware.md), and the backend design is documented in [Linux display backends](docs/linux-display-backends.md).
 
@@ -168,38 +172,40 @@ The Debian script needs `dpkg-deb` and Python 3 and produces an `amd64` package.
 ## How it works
 
 ```text
-Windows battery IOCTL + Energy Meter/RAPL ─┐
-Linux sysfs battery + logind events ───────┼─> sampler / session tracker
-Windows power events ──────────────────────┘            │
-                                                       ▼
-                                            SQLite (local WAL database)
-                                                       │
-                                  ┌────────────────────┴───────────────────┐
-                                  ▼                                        ▼
-                          CLI reports/exports                    WPF / Avalonia desktops
+Windows battery IOCTL + Energy Meter/RAPL + process CPU ─┐
+Linux sysfs battery + powercap RAPL + /proc + logind ────┼─> sampler / session tracker
+Windows power events ────────────────────────────────────┘            │
+                                                                      ▼
+                                                           SQLite (local WAL database)
+                                                                      │
+                                                 ┌────────────────────┴───────────────────┐
+                                                 ▼                                        ▼
+                                         CLI reports/exports                    WPF / Avalonia desktops
 ```
 
 - **Battery:** SetupAPI enumeration plus `IOCTL_BATTERY_QUERY_STATUS` / `IOCTL_BATTERY_QUERY_INFORMATION` for mWh, mW, mV, design capacity, full-charge capacity and cycle count on Windows; sysfs on Linux.
-- **System power:** the battery's discharge rate is the ground truth. On Intel/AMD machines, the Windows Energy Meter performance counter set exposes package, CPU, GPU and DRAM power without a driver.
+- **System power:** the battery's discharge rate is the ground truth. On supported Intel/AMD machines, Windows Energy Meter performance counters expose package, CPU, GPU and DRAM power without a driver, and Linux reads `/sys/class/powercap/intel-rapl*` when readable by the current user.
 - **Energy:** trapezoidal integration of net battery power over each sample interval, with a remaining-capacity fallback when firmware reports no rate.
+- **Per-app estimates:** samples per-process CPU time deltas (`/proc` on Linux; `GetSystemTimes` and `Process` APIs on Windows) without drivers or admin rights. Each interval uses one explicit attribution basis (`rapl_cpu`, `battery_cpu_share`, or `cpu_activity_only`), reconciles platform/display/GPU/short-lived remainder under `Unattributed / platform`, resets across gaps (`> 60s`) and suspend/unknown boundaries, and clips midnight-crossing rows to local calendar days.
 - **Sleep gaps:** a sampling gap longer than 60 seconds remains `ModernStandby` on Windows for historical compatibility and is labeled `SleepGap` on Linux. A Linux session note records a confirmed suspend/resume only when both logind events were observed; otherwise the gap remains inferred. Gap energy uses remaining-capacity deltas when available; unavailable energy retains the existing numeric zero in the schema but is marked in the note and report as incomplete.
-- **Storage:** SQLite in WAL mode, one row per sample, one row per session, one health snapshot per day.
+- **Storage:** SQLite in WAL mode, storing samples, sessions, per-app estimated energy rows (`app_energy`), and daily battery-health snapshots.
 
 See [docs/METHODOLOGY.md](docs/METHODOLOGY.md) for the formulas and edge cases.
 
 ## Project layout
 
 ```text
-src/WattLedger.Core/      Native readers, energy engine, SQLite, reports
-src/WattLedger.Desktop/   Shared UI-free chart math/state, dashboard loading, theme preferences
-src/WattLedger.Cli/       Scriptable CLI (status / watch / today / export / diag)
-src/WattLedger.App/       WPF tray app and dashboard
-src/WattLedger.Linux/     Avalonia desktop app for Linux
-tests/                    Unit tests for integration and session state
-docs/                     Methodology, privacy, hardware and platform notes
+src/WattLedger.Core/            Native readers (battery, RAPL, process CPU), energy engine, SQLite, reports
+src/WattLedger.Desktop/         Shared UI-free chart math/state, gesture scaling, AppEnergyFormatter, localization, dashboard loading, preferences
+src/WattLedger.Cli/             Scriptable CLI (status / watch / today / report / apps / export / diag)
+src/WattLedger.App/             WPF tray app and dashboard
+src/WattLedger.Linux/           Avalonia desktop app for Linux
+third_party/Avalonia.Wayland/   Pinned, patched Avalonia Wayland backend for native touchpad pinch
+tests/                          Unit tests for integration, session state, per-app attribution, and UI state
+docs/                           Methodology, privacy, hardware and platform notes
 ```
 
-The core library has no UI dependency; the CLI and both desktop apps are thin clients over the same engine. Shared chart math and interaction state live in `WattLedger.Desktop`.
+The core library has no UI dependency; the CLI and both desktop apps are thin clients over the same engine. Shared chart math, interaction state, gesture scaling, localization, and per-app formatting (`AppEnergyFormatter`) live in `WattLedger.Desktop`.
 
 ## Privacy
 
@@ -209,7 +215,7 @@ WattLedger is local-first by design:
 - no accounts or telemetry;
 - no background cloud sync.
 
-Local data includes the SQLite database, preferences, SQLite WAL/SHM files, logs, the start-at-login entry and the .NET extraction cache. Document contents, window titles and URLs are not collected. Windows records the foreground process name with samples; Linux does not. `wattledger diag` can include device names, paths, row counts and firmware serial numbers; review it before sharing.
+Local data includes the SQLite database (including `app_energy` rows storing only process names and numeric CPU/I/O/energy counters), `preferences.json` (theme and language), SQLite WAL/SHM files, logs, the start-at-login entry and the .NET extraction cache. Command-line arguments, document contents, window titles, file paths and URLs are not collected. Windows also records the foreground process name with samples; Linux does not. `wattledger diag` can include device names, paths, row counts and firmware serial numbers; review it before sharing.
 
 See [docs/PRIVACY.md](docs/PRIVACY.md).
 
@@ -217,17 +223,18 @@ See [docs/PRIVACY.md](docs/PRIVACY.md).
 
 - **0.1:** Windows energy journal, tray app, CLI, CSV/JSON/Markdown export, battery health.
 - **0.2.x:** shared chart navigation and statistics, themes, day-boundary-safe reports, native Wayland backend, precision-touchpad pinch, English/Simplified Chinese UI.
+- **0.3.0:** per-app estimated energy attribution (CLI `apps` + Desktop `Apps (estimated)` view), Linux unprivileged powercap RAPL reader, release packaging hardening.
 - **Next:** broader hardware, compositor and device coverage.
-- **Later:** historical/multi-day chart navigation, per-app estimated attribution, standby alerts, additional packaging and architectures, standardized battery-rundown validation.
+- **Later:** per-process GPU attribution, historical/multi-day chart navigation, standby alerts, additional packaging and architectures, standardized battery-rundown validation.
 
 ## Limitations
 
 - Battery firmware sampling is coarse: some machines update capacity in 1% steps and report rate noisily. WattLedger shows what the hardware exposes and labels measured versus estimated values.
 - Some laptops expose no discharge rate; the remaining-capacity fallback is used.
-- RAPL / Energy Meter availability varies by CPU and firmware. `wattledger diag` shows what your machine exposes.
+- RAPL / Energy Meter availability varies by CPU, firmware and permissions. On Linux, `/sys/class/powercap/intel-rapl*` is typically root-only by default; WattLedger reads it only when already readable by the current user and never elevates privileges. `wattledger diag` shows what your machine exposes.
 - Native Wayland pinch depends on the compositor exposing pointer gestures; X11/XWayland keeps wheel, Ctrl+scroll, button and keyboard zoom.
 - Windows precision-touchpad gestures depend on what the device and Windows deliver; wheel, Ctrl+scroll, buttons and keyboard zoom remain available.
-- Per-app energy attribution is not implemented. Windows does not provide a precise public per-app energy API; a later version will use CPU/GPU time-share estimates and label them as estimates.
+- Per-app energy is an estimate, not a measured per-app wattage. Operating systems do not expose a precise public per-process energy API; WattLedger apportions CPU RAPL (`rapl_cpu`) or battery discharge (`battery_cpu_share`) by active CPU time share, or records CPU activity only (`cpu_activity_only`) on AC without RAPL. Display, GPU, DRAM, uncore, storage, network, VRM losses, kernel/idle work, and short-lived processes remain in `Unattributed / platform`; per-process GPU counters are not yet attributed.
 - If the app is not running during a sleep period, that interval cannot be reconstructed. A Linux `SleepGap` is not proof that the machine slept. Keep the app running for continuous history; Linux supports user-scoped XDG autostart.
 - Windows testing is primarily on a MECHREVO WUJIE (Intel Core Ultra 5 226V, Windows 11 build 26200). Linux startup has been checked on Ubuntu 24.04.5 GNOME. See [supported hardware](docs/supported-hardware.md); community reports for other laptops are welcome.
 
@@ -239,7 +246,7 @@ Contributions are welcome. Please read [CONTRIBUTING.md](CONTRIBUTING.md). For b
 dotnet run --project src/WattLedger.Cli -- diag
 ```
 
-Also include your laptop model and Windows build. Do not attach personal files from the database unless you have reviewed them.
+Also include your laptop model and OS version (Windows build or Linux distribution/desktop). Do not attach personal files from the database unless you have reviewed them.
 
 ## License
 
