@@ -1,8 +1,8 @@
 name: nightly
 
 # Builds every merged commit on main and republishes the rolling "nightly"
-# prerelease with fresh assets and checksums. Stable releases keep their own
-# human-gated flow: a v* tag runs package.yml + release.yml (draft, manual publish).
+# prerelease with fresh assets and checksums. New stable vX.Y.Z tags use
+# release.yml to test, package and publish independently of this workflow.
 
 on:
   workflow_run:
