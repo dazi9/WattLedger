@@ -246,13 +246,13 @@ def main() -> int:
         state = sample[1]
         rapl_cpu_w = sample[13]
         minute_ms = ts_ms - (ts_ms % 60_000)
-        # 5-minute demo cadence represented as 12 windows per sample step.
+        # 5-minute demo cadence represented as 60 five-second windows per sample step.
         step_hours = 5.0 / 60.0
         pool_wh = (rapl_cpu_w * step_hours) if (state in ("Battery", "Charging") and rapl_cpu_w and rapl_cpu_w > 0) else 0.0
         total_cpu_s = 140.0 if state == "Battery" else (75.0 if state == "Charging" else 35.0)
         for app_name, weight, proc_count in APP_WEIGHTS:
             cpu_s = round(total_cpu_s * weight, 3)
-            app_cpu_rows.append((minute_ms, app_name, cpu_s, proc_count, 12))
+            app_cpu_rows.append((minute_ms, app_name, cpu_s, proc_count, 60))
             if pool_wh > 0:
                 app_energy_rows.append((
                     minute_ms,
@@ -261,7 +261,7 @@ def main() -> int:
                     cpu_s,
                     ATTRIBUTION_SOURCE,
                     ATTRIBUTION_MODEL,
-                    12,
+                    60,
                 ))
 
     cur.executemany("""

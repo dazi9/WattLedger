@@ -47,7 +47,7 @@ RAPL is a hardware energy counter, not a model. It still has limitations: it cov
 
 ### Display brightness and foreground process
 
-Brightness is read from `root\wmi` `WmiMonitorBrightness` at most once per minute. The foreground process is read from `GetForegroundWindow` / `GetWindowThreadProcessId`. Neither is used for energy accounting in v0.1; they are context for later per-app estimates.
+Brightness is read from `root\wmi` `WmiMonitorBrightness` at most once per minute. The foreground process is read from `GetForegroundWindow` / `GetWindowThreadProcessId`. Neither is used for battery energy accounting; per-app attribution uses per-process CPU time and readable powercap domains instead (see §8).
 
 ## 2. Sampling
 

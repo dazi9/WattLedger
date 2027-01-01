@@ -195,7 +195,7 @@ See [docs/METHODOLOGY.md](docs/METHODOLOGY.md) for the formulas and edge cases.
 ```text
 src/WattLedger.Core/      Native readers, energy engine, SQLite, reports
 src/WattLedger.Desktop/   Shared UI-free chart math/state, dashboard loading, theme preferences
-src/WattLedger.Cli/       Scriptable CLI (status / watch / today / export / diag)
+src/WattLedger.Cli/       Scriptable CLI (status / watch / today / apps / apps-report / export / diag)
 src/WattLedger.App/       WPF tray app and dashboard
 src/WattLedger.Linux/     Avalonia desktop app for Linux
 tests/                    Unit tests for integration and session state
@@ -221,7 +221,7 @@ See [docs/PRIVACY.md](docs/PRIVACY.md).
 - **0.1:** Windows energy journal, tray app, CLI, CSV/JSON/Markdown export, battery health.
 - **0.2.x:** shared chart navigation and statistics, themes, day-boundary-safe reports, native Wayland backend, precision-touchpad pinch, English/Simplified Chinese UI.
 - **Next:** broader hardware, compositor and device coverage.
-- **Later:** historical/multi-day chart navigation, per-app estimated attribution, standby alerts, additional packaging and architectures, standardized battery-rundown validation.
+- **Later:** historical/multi-day chart navigation, GPU/display-level app attribution, standby alerts, additional architectures, standardized battery-rundown validation.
 
 ## Limitations
 
@@ -230,7 +230,7 @@ See [docs/PRIVACY.md](docs/PRIVACY.md).
 - RAPL / Energy Meter availability varies by CPU and firmware. `wattledger diag` shows what your machine exposes.
 - Native Wayland pinch depends on the compositor exposing pointer gestures; X11/XWayland keeps wheel, Ctrl+scroll, button and keyboard zoom.
 - Windows precision-touchpad gestures depend on what the device and Windows deliver; wheel, Ctrl+scroll, buttons and keyboard zoom remain available.
-- Per-app energy attribution is not implemented. Windows does not provide a precise public per-app energy API; a later version will use CPU/GPU time-share estimates and label them as estimates.
+- Per-app energy attribution is an opt-in estimate. `wattledger watch --apps` records app CPU time and, on Linux with readable powercap counters, labels a `app-cpu-share-v1` CPU-share estimate; Windows and systems without readable counters record CPU time only. Estimates exclude GPU/display/network use and may be incomplete when processes are skipped; they never modify measured ledger totals.
 - If the app is not running during a sleep period, that interval cannot be reconstructed. A Linux `SleepGap` is not proof that the machine slept. Keep the app running for continuous history; Linux supports user-scoped XDG autostart.
 - Windows testing is primarily on a MECHREVO WUJIE (Intel Core Ultra 5 226V, Windows 11 build 26200). Linux startup has been checked on Ubuntu 24.04.5 GNOME. See [supported hardware](docs/supported-hardware.md); community reports for other laptops are welcome.
 

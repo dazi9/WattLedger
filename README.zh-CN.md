@@ -195,7 +195,7 @@ Windows power events ───────────────────�
 ```text
 src/WattLedger.Core/      原生读取、能量引擎、SQLite、报告
 src/WattLedger.Desktop/   共享的无 UI 图表数学 / 状态、仪表盘加载、主题偏好
-src/WattLedger.Cli/       可脚本化 CLI（status / watch / today / export / diag）
+src/WattLedger.Cli/       可脚本化 CLI（status / watch / today / apps / apps-report / export / diag）
 src/WattLedger.App/       Windows WPF 托盘应用与仪表盘
 src/WattLedger.Linux/     Linux Avalonia 桌面应用
 tests/                    积分与会话状态单元测试
@@ -221,7 +221,7 @@ WattLedger 按本地优先设计：
 - **0.1**：Windows 能量账本、托盘应用、CLI、CSV / JSON / Markdown 导出、电池健康。
 - **0.2.x**：共享图表导航与统计、主题、日边界安全报告、原生 Wayland 后端、精密触控板捏合、英文 / 简体中文界面。
 - **下一步**：更广的硬件、compositor 与设备覆盖。
-- **后续**：历史 / 多日图表浏览、按应用能耗估算、异常待机提醒、更多打包方式与架构、标准化电池放电测试。
+- **后续**：历史 / 多日图表浏览、GPU / 显示等更细粒度的应用归因、异常待机提醒、更多架构、标准化电池放电测试。
 
 ## 限制
 
@@ -230,7 +230,7 @@ WattLedger 按本地优先设计：
 - RAPL / Energy Meter 的可用性因 CPU 和固件而异。`wattledger diag` 会显示你的机器暴露了哪些值。
 - 原生 Wayland 捏合取决于 compositor 是否暴露 pointer gestures；X11 / XWayland 保留滚轮、Ctrl + 滚轮、按钮和键盘缩放。
 - Windows 精密触控板手势取决于设备和 Windows 实际传递的输入；滚轮、Ctrl + 滚轮、按钮和键盘缩放始终可用。
-- 按应用能耗尚未实现。Windows 没有精确的公开按应用能耗 API；后续版本会用 CPU / GPU 时间占比估算，并标明这是估算。
+- 按应用能耗是可选且近似的估算。`wattledger watch --apps` 会记录应用 CPU 时间；在 Linux 且 powercap 计数器可读时，给出带标注的 `app-cpu-share-v1` CPU 分摊估算；Windows 及无可用计数器的系统只记录 CPU 时间。估算不涵盖 GPU、显示和网络耗电，进程漏采时覆盖可能不完整，也绝不会改动实测账本。
 - 应用未运行时的睡眠区间无法重建。Linux 的 `SleepGap` 不能证明机器真的睡眠。要保持连续历史，请让应用持续运行；Linux 支持用户级 XDG 自启动。
 - Windows 主要在 MECHREVO WUJIE（Intel Core Ultra 5 226V，Windows 11 build 26200）上测试。Linux 启动已在 Ubuntu 24.04.5 GNOME 上检查。其他机型见 [硬件支持](docs/supported-hardware.md)，欢迎提交报告。
 
