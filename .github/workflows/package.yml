@@ -1,8 +1,7 @@
 name: package
 
 on:
-  push:
-    tags: ['v*']
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -18,17 +17,21 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Set up .NET
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
 
-      - name: Resolve release version
-        run: |
-          if ($env:GITHUB_REF -like 'refs/tags/v*') {
-            Add-Content $env:GITHUB_ENV "EXTRA_VERSION_ARGS=-p:Version=$($env:GITHUB_REF_NAME.Substring(1))"
-          }
+      - name: Test Windows solution
+        run: dotnet test WattLedger.slnx -c Release
+
+      - name: Pin the validated release version
+        if: github.event_name == 'push'
+        run: Add-Content $env:GITHUB_ENV "EXTRA_VERSION_ARGS=-p:Version=$($env:GITHUB_REF_NAME.Substring(1))"
 
       - name: Publish Windows CLI (self-contained, single file)
         run: >
@@ -36,6 +39,8 @@ jobs:
           -c Release -r win-x64 --self-contained true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=none
+          -p:DebugSymbols=false
           -o artifacts/cli-win-x64 $env:EXTRA_VERSION_ARGS
 
       - name: Publish Windows desktop (self-contained, single file)
@@ -44,7 +49,14 @@ jobs:
           -c Release -r win-x64 --self-contained true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=none
+          -p:DebugSymbols=false
           -o artifacts/desktop-win-x64 $env:EXTRA_VERSION_ARGS
+
+      - name: Include license and third-party notices
+        run: |
+          Copy-Item -Path LICENSE, THIRD_PARTY_NOTICES.md -Destination artifacts/cli-win-x64
+          Copy-Item -Path LICENSE, THIRD_PARTY_NOTICES.md -Destination artifacts/desktop-win-x64
 
       - name: Upload Windows CLI artifact
         uses: actions/upload-artifact@v4
@@ -64,6 +76,9 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: ubuntu:24.04
+    defaults:
+      run:
+        shell: bash
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: 1
       DOTNET_NOLOGO: 1
@@ -71,6 +86,15 @@ jobs:
     steps:
       - name: Install container prerequisites
         run: |
+          # Respect the runner's DNS. Minimal images may need to bootstrap CA roots first.
+          if [ -s /etc/ssl/certs/ca-certificates.crt ]; then
+            for sources in /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list; do
+              if [ -f "$sources" ]; then
+                sed -i 's|http://archive.ubuntu.com|https://archive.ubuntu.com|g; s|http://security.ubuntu.com|https://security.ubuntu.com|g' "$sources"
+              fi
+            done
+          fi
+          printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/80-wattledger-retries
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl dbus dbus-x11 fonts-dejavu-core git libfontconfig1 libfreetype6 libice6 libsm6 libx11-6 libx11-xcb1 libxcursor1 libxinerama1 libxrandr2 libxrender1 libxi6 libwayland-client0 libwayland-cursor0 libwayland-egl1 libegl1 libgl1 libxkbcommon0 libicu-dev libssl-dev python3 x11-utils xauth xvfb zlib1g
           if ! DEBIAN_FRONTEND=noninteractive apt-get install -y libgtk-3-0; then
@@ -79,17 +103,21 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
 
       - name: Set up .NET
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
 
-      - name: Resolve release version
-        run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            echo "EXTRA_VERSION_ARGS=-p:Version=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
-          fi
+      - name: Test Linux solution
+        run: dotnet test WattLedger.Linux.slnx -c Release
+
+      - name: Pin the validated release version
+        if: github.event_name == 'push'
+        run: echo "EXTRA_VERSION_ARGS=-p:Version=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
 
       - name: Publish CLI (self-contained, single file)
         run: >
@@ -97,6 +125,8 @@ jobs:
           -c Release -r linux-x64 --self-contained true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=none
+          -p:DebugSymbols=false
           -o artifacts/cli-linux-x64 $EXTRA_VERSION_ARGS
 
       - name: Publish Linux desktop (self-contained, single file)
@@ -105,13 +135,25 @@ jobs:
           -c Release -r linux-x64 --self-contained true
           -p:PublishSingleFile=true
           -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:DebugType=none
+          -p:DebugSymbols=false
           -o artifacts/desktop-linux-x64 $EXTRA_VERSION_ARGS
 
       - name: Smoke-test Linux desktop startup under Xvfb
         run: tools/smoke-linux.sh artifacts/desktop-linux-x64/WattLedger.Linux artifacts/cli-linux-x64/wattledger
 
       - name: Build Debian package
-        run: tools/package-linux.sh artifacts/cli-linux-x64 artifacts/desktop-linux-x64 artifacts/wattledger-linux-x64.deb
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            tools/package-linux.sh --version "${GITHUB_REF_NAME#v}" artifacts/cli-linux-x64 artifacts/desktop-linux-x64 artifacts/wattledger-linux-x64.deb
+          else
+            tools/package-linux.sh artifacts/cli-linux-x64 artifacts/desktop-linux-x64 artifacts/wattledger-linux-x64.deb
+          fi
+
+      - name: Include license and third-party notices
+        run: |
+          cp LICENSE THIRD_PARTY_NOTICES.md artifacts/cli-linux-x64/
+          cp LICENSE THIRD_PARTY_NOTICES.md artifacts/desktop-linux-x64/
 
       - name: Upload Linux CLI and desktop artifacts
         uses: actions/upload-artifact@v4
@@ -131,23 +173,59 @@ jobs:
 
   checksums:
     needs: [windows, linux]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
 
     steps:
-      - name: Download all artifacts
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: packaging/windows
+
+      - name: Install the Windows installer compiler
+        run: sudo apt-get update && sudo apt-get install -y nsis
+
+      - name: Download this run's published binaries
         uses: actions/download-artifact@v4
         with:
+          pattern: wattledger-*
           path: dist
 
-      - name: Compute SHA-256 checksums
+      - name: Assemble the six downloads and hash the final files
+        shell: bash
         run: |
+          set -euo pipefail
           cd dist
-          find . -type f ! -name checksums.txt | sort | xargs sha256sum > checksums.txt
-          cat checksums.txt
+          mkdir bundle
+          out="$PWD/bundle"
+          linux=wattledger-linux-x64-ubuntu-24.04
+          test -s wattledger-cli-win-x64/wattledger.exe
+          test -s wattledger-desktop-win-x64/WattLedger.exe
+          # Artifact transfer resets Unix executable permissions.
+          chmod +x "$linux/cli-linux-x64/wattledger" "$linux/desktop-linux-x64/WattLedger.Linux"
+          (cd wattledger-cli-win-x64 && zip -qr "$out/wattledger-cli-win-x64.zip" .)
+          (cd wattledger-desktop-win-x64 && zip -qr "$out/wattledger-desktop-win-x64.zip" .)
+          (cd "$linux/cli-linux-x64" && zip -qr "$out/wattledger-cli-linux-x64.zip" .)
+          (cd "$linux/desktop-linux-x64" && zip -qr "$out/wattledger-desktop-linux-x64.zip" .)
+          cp wattledger-deb-linux-x64/wattledger-linux-x64.deb bundle/
+          cd bundle
+          version=$(dpkg-deb -f wattledger-linux-x64.deb Version)
+          if [[ "$GITHUB_EVENT_NAME" == push && "v$version" != "$GITHUB_REF_NAME" ]]; then
+            echo "::error::Debian package version $version differs from the release tag"
+            exit 1
+          fi
+          makensis -INPUTCHARSET UTF8 -DVERSION="$version" \
+            -DPAYLOAD="$PWD/../wattledger-desktop-win-x64" \
+            -DOUTPUT="$PWD/wattledger-setup-win-x64.exe" \
+            "$GITHUB_WORKSPACE/packaging/windows/setup.nsi"
+          test -s wattledger-setup-win-x64.exe
+          sha256sum *.zip *.deb *.exe | tee checksums.txt
 
-      - name: Upload checksums
+      - name: Save the exact release files for inspection and publication
         uses: actions/upload-artifact@v4
         with:
-          name: release-checksums
-          path: dist/checksums.txt
+          name: release-bundle
+          path: dist/bundle/
+          compression-level: 0
+          retention-days: 7
           if-no-files-found: error

@@ -22,7 +22,8 @@ public sealed class ProcessResourceRecorder
 
     private DateTimeOffset? _minute;
     private readonly Dictionary<string, (double CpuSeconds, int MaxProcessCount, int Windows)> _pending = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, (double Wh, double CpuSeconds, string Source, int Windows)> _pendingEnergy = new(StringComparer.OrdinalIgnoreCase);
+    // Core readings and package fallback may both occur within a single minute.
+    private readonly Dictionary<string, Dictionary<string, (double Wh, double CpuSeconds, int Windows)>> _energyBySource = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>Raised after a minute's aggregated rows were written.</summary>
     public event Action<DateTimeOffset, IReadOnlyList<AppCpuSample>>? MinuteRecorded;
@@ -79,13 +80,17 @@ public sealed class ProcessResourceRecorder
             var attribution = AppEnergyAttribution.Attribute(apps, energyTracker.Collect(readDomains()));
             if (attribution is not null)
             {
+                if (!_energyBySource.TryGetValue(attribution.EnergySource, out var pending))
+                {
+                    pending = new(StringComparer.OrdinalIgnoreCase);
+                    _energyBySource.Add(attribution.EnergySource, pending);
+                }
+
                 foreach (var estimate in attribution.Estimates)
                 {
-                    var (wh, cpu, source, windows) = _pendingEnergy.TryGetValue(estimate.AppName, out var existing)
-                        ? existing
-                        : (0.0, 0.0, attribution.EnergySource, 0);
-                    _pendingEnergy[estimate.AppName] =
-                        (wh + estimate.EstimatedWh, cpu + estimate.CpuSeconds, source, windows + 1);
+                    var (wh, cpu, windows) = pending.GetValueOrDefault(estimate.AppName);
+                    pending[estimate.AppName] =
+                        (wh + estimate.EstimatedWh, cpu + estimate.CpuSeconds, windows + 1);
                 }
             }
         }
@@ -115,15 +120,17 @@ public sealed class ProcessResourceRecorder
             _pending.Clear();
         }
 
-        if (_pendingEnergy.Count > 0)
+        if (_energyBySource.Count > 0)
         {
-            var estimates = _pendingEnergy
-                .Select(entry => new AppEnergySample(minute, entry.Key, entry.Value.Wh, entry.Value.CpuSeconds, entry.Value.Source, AppEnergyAttribution.ModelVersion, entry.Value.Windows))
+            var estimates = _energyBySource
+                .SelectMany(source => source.Value.Select(entry => new AppEnergySample(
+                    minute, entry.Key, entry.Value.Wh, entry.Value.CpuSeconds, source.Key,
+                    AppEnergyAttribution.ModelVersion, entry.Value.Windows)))
                 .OrderByDescending(sample => sample.EstimatedWh)
                 .ToArray();
             _database.InsertAppEnergySamples(estimates);
             EnergyRecorded?.Invoke(minute, estimates);
-            _pendingEnergy.Clear();
+            _energyBySource.Clear();
         }
 
         _minute = null;

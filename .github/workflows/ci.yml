@@ -57,6 +57,15 @@ jobs:
     steps:
       - name: Install container prerequisites
         run: |
+          # Respect the runner's DNS. Minimal images may need to bootstrap CA roots first.
+          if [ -s /etc/ssl/certs/ca-certificates.crt ]; then
+            for sources in /etc/apt/sources.list.d/ubuntu.sources /etc/apt/sources.list; do
+              if [ -f "$sources" ]; then
+                sed -i 's|http://archive.ubuntu.com|https://archive.ubuntu.com|g; s|http://security.ubuntu.com|https://security.ubuntu.com|g' "$sources"
+              fi
+            done
+          fi
+          printf 'Acquire::Retries "3";\n' > /etc/apt/apt.conf.d/80-wattledger-retries
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl dbus dbus-x11 fonts-dejavu-core git libfontconfig1 libfreetype6 libice6 libsm6 libx11-6 libx11-xcb1 libxcursor1 libxinerama1 libxrandr2 libxrender1 libxi6 libwayland-client0 libwayland-cursor0 libwayland-egl1 libegl1 libgl1 libxkbcommon0 libicu-dev libssl-dev python3 x11-utils xauth xvfb zlib1g
           if ! DEBIAN_FRONTEND=noninteractive apt-get install -y libgtk-3-0; then
@@ -70,6 +79,9 @@ jobs:
         uses: actions/setup-dotnet@v4
         with:
           dotnet-version: 10.0.x
+
+      - name: Verify vendored Wayland sources offline
+        run: python3 third_party/Avalonia.Wayland/verify-source.py --manifest-only
 
       - name: Restore Linux solution
         run: dotnet restore WattLedger.Linux.slnx

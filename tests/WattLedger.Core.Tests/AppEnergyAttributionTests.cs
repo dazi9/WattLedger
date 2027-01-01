@@ -52,7 +52,34 @@ public sealed class AppEnergyAttributionTests
         Assert.True(result!.PackageLevelOnly);
         Assert.Equal("package (powercap)", result.EnergySource);
         Assert.Equal(3.0, result.PoolWh, 9);
+        Assert.Equal(0, result.RemainderWh, 9);
         Assert.Equal(3.0, Assert.Single(result.Estimates).EstimatedWh, 9);
+    }
+
+    [Fact]
+    public void Package_fallback_excludes_package_domains_and_their_children_from_remainder()
+    {
+        var apps = new[] { new AppCpuUsage("worker", 3, 1), new AppCpuUsage("browser", 1, 1) };
+        var domains = new[]
+        {
+            new EnergyDomainDelta("package-0", "/sys/class/powercap/intel-rapl:0", 2.5),
+            new EnergyDomainDelta("package-1", "/sys/class/powercap/intel-rapl-1", 1.5),
+            new EnergyDomainDelta("dram", "/sys/class/powercap/intel-rapl:0:2", 0.4),
+            new EnergyDomainDelta("uncore", "/sys/class/powercap/intel-rapl-1-1", 0.1),
+            new EnergyDomainDelta("other", "/sys/class/powercap/board-0", 0.2)
+        };
+
+        var result = AppEnergyAttribution.Attribute(apps, domains);
+
+        Assert.NotNull(result);
+        Assert.True(result!.PackageLevelOnly);
+        Assert.Equal("package (powercap)", result.EnergySource);
+        Assert.Equal(4.0, result.PoolWh, 9);
+        // Package counters already contain their DRAM/uncore children; only unrelated
+        // readable domains belong in the remainder.
+        Assert.Equal(0.2, result.RemainderWh, 9);
+        Assert.Equal(3.0, result.Estimates[0].EstimatedWh, 9);
+        Assert.Equal(1.0, result.Estimates[1].EstimatedWh, 9);
     }
 
     [Fact]
@@ -207,6 +234,31 @@ public sealed class AppEnergyStorageTests
         recorder.Collect();
         recorder.Flush();
         Assert.Equal(2, fixture.Database.GetAppEnergyTotals(DateTimeOffset.MinValue, DateTimeOffset.MaxValue).Count);
+    }
+
+    [Fact]
+    public void Recorder_keeps_mixed_sources_separate_within_one_minute()
+    {
+        using var fixture = new LedgerDatabaseTests.DatabaseFixture();
+        var provider = new FakeProcessProvider();
+        var domains = new Queue<EnergyDomainSnapshot[]>();
+        var recorder = new ProcessResourceRecorder(
+            fixture.Database, provider, () => Minute(0), () => domains.Dequeue());
+        provider.Enqueue(Snapshot(100, 1, "code", 1));
+        domains.Enqueue([Domain("core", 0), Domain("package-0", 0)]);
+        recorder.Collect();
+        provider.Enqueue(Snapshot(100, 1, "code", 2));
+        domains.Enqueue([Domain("core", 900_000_000), Domain("package-0", 1_800_000_000)]);
+        recorder.Collect();
+        provider.Enqueue(Snapshot(100, 1, "code", 3));
+        domains.Enqueue([Domain("package-0", 3_600_000_000)]);
+        recorder.Collect();
+        recorder.Flush();
+
+        var estimates = fixture.Database.GetAppEnergyTotals(Minute(0), Minute(1));
+        Assert.Equal(2, estimates.Count);
+        Assert.Equal(0.5, estimates.Single(row => row.EnergySource == "package (powercap)").EstimatedWh, 9);
+        Assert.Equal(0.25, estimates.Single(row => row.EnergySource == "core (powercap)").EstimatedWh, 9);
     }
 
     private static AppEnergySample Energy(int minuteOffset, string name, double wh) =>

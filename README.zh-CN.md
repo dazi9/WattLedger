@@ -22,6 +22,7 @@ WattLedger 刻意做得窄：
 - **能量核算**：对电池功率做梯形积分，并用电池剩余容量计数器校准。
 - **会话账本**：接电、充电、电池和 Modern Standby 时段，包含起止电量、时长、Wh 和平均功率。
 - **硬件拆分**：在支持的 Intel / AMD 机器上，用 Windows Energy Meter（RAPL）计数器读取 package、CPU、GPU 和 DRAM 功率。
+- **应用用量估算**：通过 CLI 选择记录各应用 CPU 时间；在 Linux 且可读取 powercap 计数器时，还会给出带标注的 CPU 分摊估算，不计入电池账本。
 - **电池健康**：设计容量、满充容量、循环次数和保存的健康历史。
 - **长期历史**：SQLite，本地保存，可导出 CSV、JSON 或 Markdown。
 - **桌面端 + CLI**：Windows 用 WPF 仪表盘，Linux 用 Avalonia 桌面端，另有一个可脚本化的命令行工具。
@@ -36,7 +37,7 @@ WattLedger 刻意做得窄：
 | MSI Afterburner | 偏重 GPU | 否 | 否 | 否 | 是 |
 | Powir | 否 | 电池报告 | 否 | 否 | 是 |
 | Watt's Left | 是 | 30 分钟 | 否 | 否 | 是 |
-| **WattLedger** | **是** | **是** | **是** | 计划中 | **是** |
+| **WattLedger** | **是** | **是** | **是** | CPU 分摊估算 | **是** |
 
 第三方工具的信息来自其公开文档；使用前请核对当前版本。
 
@@ -163,7 +164,9 @@ dotnet publish src/WattLedger.App -c Release -r win-x64 --self-contained true `
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/desktop-win-x64
 ```
 
-Debian 打包脚本需要 `dpkg-deb` 和 Python 3，生成 `amd64` 包。Linux 构建仍需要 [Linux 显示后端](docs/linux-display-backends.md) 中列出的图形、字体和显示库。
+Debian 打包脚本需要 `dpkg-deb` 和 Python 3，生成 `amd64` 包，并支持用 `--version <版本>`（或 `WATTLEDGER_VERSION`）指定与发布标签一致的元数据。Linux 构建仍需要 [Linux 显示后端](docs/linux-display-backends.md) 中列出的图形、字体和显示库。
+
+发布工作流会运行两套测试、移除调试符号、在下载包中附带 `LICENSE` 和 `THIRD_PARTY_NOTICES.md`，用 NSIS 构建当前用户安装程序 `wattledger-setup-win-x64.exe`，并生成待人工发布的校验通过的草稿。完整流程、本地复现安装包和重试方法见 [发布说明](docs/releasing.md)。
 
 ## 工作原理
 
@@ -192,7 +195,7 @@ Windows power events ───────────────────�
 ```text
 src/WattLedger.Core/      原生读取、能量引擎、SQLite、报告
 src/WattLedger.Desktop/   共享的无 UI 图表数学 / 状态、仪表盘加载、主题偏好
-src/WattLedger.Cli/       可脚本化 CLI（status / watch / today / export / diag）
+src/WattLedger.Cli/       可脚本化 CLI（status / watch / today / apps / apps-report / export / diag）
 src/WattLedger.App/       Windows WPF 托盘应用与仪表盘
 src/WattLedger.Linux/     Linux Avalonia 桌面应用
 tests/                    积分与会话状态单元测试
@@ -218,7 +221,7 @@ WattLedger 按本地优先设计：
 - **0.1**：Windows 能量账本、托盘应用、CLI、CSV / JSON / Markdown 导出、电池健康。
 - **0.2.x**：共享图表导航与统计、主题、日边界安全报告、原生 Wayland 后端、精密触控板捏合、英文 / 简体中文界面。
 - **下一步**：更广的硬件、compositor 与设备覆盖。
-- **后续**：历史 / 多日图表浏览、按应用能耗估算、异常待机提醒、更多打包方式与架构、标准化电池放电测试。
+- **后续**：历史 / 多日图表浏览、GPU / 显示等更细粒度的应用归因、异常待机提醒、更多架构、标准化电池放电测试。
 
 ## 限制
 
@@ -227,7 +230,7 @@ WattLedger 按本地优先设计：
 - RAPL / Energy Meter 的可用性因 CPU 和固件而异。`wattledger diag` 会显示你的机器暴露了哪些值。
 - 原生 Wayland 捏合取决于 compositor 是否暴露 pointer gestures；X11 / XWayland 保留滚轮、Ctrl + 滚轮、按钮和键盘缩放。
 - Windows 精密触控板手势取决于设备和 Windows 实际传递的输入；滚轮、Ctrl + 滚轮、按钮和键盘缩放始终可用。
-- 按应用能耗尚未实现。Windows 没有精确的公开按应用能耗 API；后续版本会用 CPU / GPU 时间占比估算，并标明这是估算。
+- 按应用能耗是可选且近似的估算。`wattledger watch --apps` 会记录应用 CPU 时间；在 Linux 且 powercap 计数器可读时，给出带标注的 `app-cpu-share-v1` CPU 分摊估算；Windows 及无可用计数器的系统只记录 CPU 时间。估算不涵盖 GPU、显示和网络耗电，进程漏采时覆盖可能不完整，也绝不会改动实测账本。
 - 应用未运行时的睡眠区间无法重建。Linux 的 `SleepGap` 不能证明机器真的睡眠。要保持连续历史，请让应用持续运行；Linux 支持用户级 XDG 自启动。
 - Windows 主要在 MECHREVO WUJIE（Intel Core Ultra 5 226V，Windows 11 build 26200）上测试。Linux 启动已在 Ubuntu 24.04.5 GNOME 上检查。其他机型见 [硬件支持](docs/supported-hardware.md)，欢迎提交报告。
 

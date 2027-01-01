@@ -47,7 +47,7 @@ RAPL is a hardware energy counter, not a model. It still has limitations: it cov
 
 ### Display brightness and foreground process
 
-Brightness is read from `root\wmi` `WmiMonitorBrightness` at most once per minute. The foreground process is read from `GetForegroundWindow` / `GetWindowThreadProcessId`. Neither is used for energy accounting in v0.1; they are context for later per-app estimates.
+Brightness is read from `root\wmi` `WmiMonitorBrightness` at most once per minute. The foreground process is read from `GetForegroundWindow` / `GetWindowThreadProcessId`. Neither is used for battery energy accounting; per-app attribution uses per-process CPU time and readable powercap domains instead (see §8).
 
 ## 2. Sampling
 
@@ -143,7 +143,7 @@ These are power-rate estimates. They do not apply the ledger's capacity-delta fa
 2. **Capacity is quantized.** Many batteries update `RemainingCapacity` in 1% steps. Over a 5-second interval this can look like zero change; over minutes it is useful for calibration.
 3. **RAPL is package-only.** It does not include the display, storage, network, or VRM losses. Use it for breakdown and trends, not as the total.
 4. **Sampling gaps can be ambiguous.** A gap over 60 seconds retains Windows `ModernStandby` for compatibility. Linux notes a confirmed suspend/resume only when both logind events are observed and accepts any positive gap, including 60 seconds or less; unconfirmed gaps require more than 60 seconds and remain inferred. A paused process or scheduling delay can also cause an inferred gap. If capacity is missing, the existing session schema stores 0 Wh, but the note and report mark energy as unavailable/partial.
-5. **Per-app attribution is not implemented yet.** A future implementation would estimate CPU/GPU shares and label them as estimates; it is not a feature of the current v0.2.x release.
+5. **Per-app attribution is approximate.** Hardware energy domains cover only part of the system, process CPU time is not a measure of GPU/display/peripheral use, and skipped or inaccessible processes can make shares less complete. Estimates are separate from the battery ledger.
 
 ## 7. Validation
 
@@ -168,14 +168,43 @@ dotnet run --project src/WattLedger.Cli -- diag
 
 and open an issue with the output (review it for personal data first).
 
-## 8. Future per-app attribution
+## 8. Application usage estimates
 
-A possible future approach, not implemented in the current release:
+Per-application recording is an explicit CLI opt-in: `wattledger watch --apps` records
+CPU and, where available, energy estimates, while `wattledger apps --record` writes
+CPU-only samples. The recorder tracks CPU seconds by PID and start identity, groups
+instances by case-insensitive executable name, and writes per-minute aggregates.
+The first sample establishes a baseline. New or short-lived instances, inaccessible
+processes and skipped samples can leave coverage incomplete. Raw process snapshots stay
+in memory; stored rows contain application names, CPU time, process counts, contributing
+windows and labelled energy estimates. Command lines, URLs and window titles are not
+stored.
 
-1. Sample each process's CPU time delta (`GetProcessTimes`) at the same cadence as the system sampler.
-2. Attribute CPU package power (`PP0`) proportionally to CPU time.
-3. Attribute GPU power using per-process GPU Engine counters where available.
-4. Keep display, storage, network, and platform power in an "unattributed" bucket.
-5. Label the result **estimated** everywhere; never present it as a measured per-app wattage.
+On Linux, readable `/sys/class/powercap` energy counters provide cumulative energy
+deltas. The `core` domain is preferred as the CPU pool. When no positive core reading is
+available, `package-*` domains are summed and flagged as `package (powercap)` because a
+package counter can include non-CPU domains. Other platforms record CPU time only.
 
-This is deliberately conservative: a useful estimate with an honest error bar is better than a fake precise number.
+For each usable window, the `app-cpu-share-v1` estimate is:
+
+```
+estimate_app (Wh) = pool_Wh × app_CPU_seconds ÷ Σ observed positive CPU_seconds
+```
+
+If no usable energy pool or no positive CPU activity is observed, the window produces no
+estimate. The pool is divided among observed applications, so idle or inaccessible time
+not represented in the denominator increases every observed share. The estimates do not
+reconcile to whole-battery discharge and never modify measured ledger totals. They are
+labelled as estimates everywhere and remain useful for comparing applications over time,
+not as measured per-app wattage.
+
+Readable non-pool domains are reported in `RemainderWh` for diagnostics only. With a core
+pool, package domains (ancestors of core) are excluded while siblings such as uncore and
+DRAM remain visible. With a package pool, package domains and their descendant domains
+(for example DRAM and uncore) are excluded so overlapping energy is not counted twice.
+Rows recorded in the same minute with different energy sources are kept separate.
+Remainder energy is not currently persisted or shown in reports.
+
+GPU-specific attribution, display/network/storage breakdown and per-process error bars
+remain out of scope. The model is deliberately conservative: a useful estimate with clear
+limits is better than a fake precise number.

@@ -11,6 +11,9 @@ All notable changes to WattLedger are documented here. The format is based on [K
 
 - Chart boundary status on Windows matching Linux ("At the earliest recorded data", "At the latest recorded data", "All today's data fits; zoom in to pan", "Earlier and later data available").
 - Headless chart test covering the new click/drag follow-live rule; state-machine test documenting that drag-origin panning keeps follow-live until the control stops it.
+- Validated release pipeline: changelog extraction and version checks, both release test suites, PDB-free self-contained publishes, bundled license/notices, a per-user Windows installer (`wattledger-setup-win-x64.exe`), Debian version checks and a single `release-bundle` for draft releases. See `docs/releasing.md`.
+- Offline `verify-source.py --manifest-only` check in CI for the pinned Avalonia.Wayland sources and patch.
+- Demo seeder now populates per-minute app CPU and energy-estimate tables; a Chinese bug-report issue template was added.
 
 ### Changed
 
@@ -20,6 +23,8 @@ All notable changes to WattLedger are documented here. The format is based on [K
 - Manually entered selection ranges crossing midnight are rejected with an explicit same-day explanation on both desktops (previously Linux rejected them with a generic message and the limitation was undocumented).
 - The Linux chart now delegates its viewport, follow-live and selection transitions to the shared `ChartInteractionState`; the platform control only translates pointer/keyboard events and renders the result.
 - Daily report boundaries use timezone-aware local midnights, so daylight-saving days are 23 or 25 hours long instead of always 24.
+- Linux packaging accepts `--version` / `WATTLEDGER_VERSION`, strips PDB files and accepts `libicu78` for Ubuntu 26.04. Container CI jobs retry apt operations and only switch to HTTPS mirrors when CA roots already exist.
+- `tools/update-local.ps1` takes an exclusive deploy lock so overlapping manual and scheduled runs cannot race, while non-lock I/O failures still fail the run.
 
 ### Fixed
 
@@ -28,6 +33,10 @@ All notable changes to WattLedger are documented here. The format is based on [K
 - Theme preference saving tolerates unreadable settings files on all platforms and documents the non-atomic overwrite boundary on Unix.
 - Daily reports and daily summaries clip sessions at local midnight and prorate duration, energy and capacity values, so a session crossing midnight is no longer counted in full on both days or attributed entirely to its start date.
 - `GetSamples(..., maxPoints)` now returns at most the requested number of samples and keeps the first and last points.
+- Package-fallback energy attribution no longer counts `package-*` domains or their child domains (for example DRAM and uncore) again in `RemainderWh`; unrelated readable domains stay in the remainder.
+- Per-minute app energy rows keep core-level and package-fallback windows separate instead of mixing their energy under the first source seen.
+- The Linux smoke test now resolves the CLI binary correctly and exercises `--help`, `status` and `apps-report`; the demo seeder uses CPU RAPL watts and no longer duplicates segment-boundary minutes.
+- Windows capacity aggregation now returns unavailable when any enumerated battery pack fails to report a field, while a real zero remaining charge still counts as valid.
 
 ## [0.2.0] - 2026-10-24
 

@@ -29,9 +29,12 @@ public sealed class BatteryReader
 {
     private readonly object _gate = new();
 
-    public IReadOnlyList<BatteryDeviceSnapshot> ReadDevices()
+    public IReadOnlyList<BatteryDeviceSnapshot> ReadDevices() => ReadDevices(out _);
+
+    private static IReadOnlyList<BatteryDeviceSnapshot> ReadDevices(out int expectedCount)
     {
         var paths = EnumerateBatteryDevicePaths();
+        expectedCount = paths.Count;
         if (paths.Count == 0)
         {
             return Array.Empty<BatteryDeviceSnapshot>();
@@ -55,15 +58,15 @@ public sealed class BatteryReader
         lock (_gate)
         {
             var system = SystemPowerReader.Read();
-            var devices = ReadDevices();
+            var devices = ReadDevices(out var expectedCount);
             var timestamp = DateTimeOffset.Now;
 
-            long? remaining = SumKnown(devices.Select(d => d.RemainingCapacityMwh));
-            long? full = SumKnown(devices.Select(d => d.FullChargeCapacityMwh));
-            long? design = SumKnown(devices.Select(d => d.DesignedCapacityMwh));
+            var remaining = TotalCapacity(devices.Select(d => d.RemainingCapacityMwh), expectedCount);
+            var full = TotalCapacity(devices.Select(d => d.FullChargeCapacityMwh), expectedCount);
+            var design = TotalCapacity(devices.Select(d => d.DesignedCapacityMwh), expectedCount);
 
             int? percent = null;
-            if (remaining is > 0 && full is > 0)
+            if (remaining is >= 0 && full is > 0)
             {
                 percent = (int)Math.Clamp(Math.Round(remaining.Value * 100.0 / full.Value), 0, 100);
             }
@@ -143,20 +146,20 @@ public sealed class BatteryReader
         }
     }
 
-    private static long? SumKnown(IEnumerable<long?> values)
+    // A failed device query or missing field must not look like an empty pack.
+    // Zero remaining energy, unlike a missing reading, is a valid endpoint.
+    internal static long? TotalCapacity(IEnumerable<long?> values, int expectedCount)
     {
         long sum = 0;
-        var any = false;
+        var count = 0;
         foreach (var value in values)
         {
-            if (value is > 0)
-            {
-                sum += value.Value;
-                any = true;
-            }
+            if (value is null or < 0) return null;
+            sum += value.Value;
+            count++;
         }
 
-        return any ? sum : null;
+        return count > 0 && count == expectedCount ? sum : null;
     }
 
     private static string? JoinDistinct(IEnumerable<string?> values)
