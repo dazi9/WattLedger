@@ -8,7 +8,7 @@ namespace WattLedger.Core.Processes;
 public sealed record AppEnergyEstimate(string AppName, double EstimatedWh, double CpuSeconds);
 
 /// <summary>The outcome of one attribution window: which domain pool was attributed, what
-/// was deliberately left unattributed (readable domains that are neither the pool nor its
+/// was deliberately left unattributed (readable domains that do not overlap the pool or a
 /// containing package), and the per-application estimates.</summary>
 public sealed record EnergyAttributionResult(
     string ModelVersion,
@@ -29,7 +29,8 @@ public sealed record EnergyAttributionResult(
 ///   process), so shares are never normalized across a hand-picked leaderboard;
 /// - other readable domains (uncore, graphics, DRAM) are reported as
 ///   <see cref="EnergyAttributionResult.RemainderWh"/> and never added into applications —
-///   the pool and its containing package domain are excluded so nothing is summed twice;
+///   the pool, package ancestors and package children are excluded so nothing is summed
+///   twice;
 /// - with no readable energy domain, or no CPU activity in the window, the model returns
 ///   null: idle and unattributable energy stay unattributed instead of being invented.</summary>
 public static class AppEnergyAttribution
@@ -103,14 +104,23 @@ public static class AppEnergyAttribution
             .OrderByDescending(estimate => estimate.EstimatedWh)
             .ToArray();
 
-        // Remainder = readable energy that is neither the pool nor an ancestor of the pool
-        // (package contains its core/uncore subdomains), so overlapping domains are never
-        // summed twice and real non-pool energy (e.g. DRAM) stays visible.
+        // Remainder = readable energy that is neither the pool nor overlapping with it.
+        // A core pool excludes package domains (its ancestors) so DRAM/uncore siblings stay
+        // visible. A package pool also contains its child domains (core, uncore, DRAM, ...),
+        // so those children must not be added to the remainder a second time.
+        var packagePaths = packageLevelOnly
+            ? domains.Where(domain => domain.Name.StartsWith("package", StringComparison.OrdinalIgnoreCase))
+                .Select(domain => domain.Path)
+                .ToArray()
+            : Array.Empty<string>();
         double remainder = 0;
         foreach (var domain in domains)
         {
-            var isPool = domain.Name.Equals(packageLevelOnly ? "package" : "core", StringComparison.OrdinalIgnoreCase)
-                         || (!packageLevelOnly && domain.Name.StartsWith("package", StringComparison.OrdinalIgnoreCase));
+            var isPool = packageLevelOnly
+                ? domain.Name.StartsWith("package", StringComparison.OrdinalIgnoreCase)
+                  || IsWithinPool(domain.Path, packagePaths)
+                : domain.Name.Equals("core", StringComparison.OrdinalIgnoreCase)
+                  || domain.Name.StartsWith("package", StringComparison.OrdinalIgnoreCase);
             if (!isPool)
             {
                 remainder += domain.EnergyWh;
@@ -119,4 +129,32 @@ public static class AppEnergyAttribution
 
         return new EnergyAttributionResult(ModelVersion, source, packageLevelOnly, poolWh, remainder, estimates);
     }
+
+    private static bool IsWithinPool(string domainPath, IReadOnlyList<string> poolPaths)
+    {
+        var path = NormalizePath(domainPath);
+        if (path.Length == 0)
+        {
+            return false;
+        }
+
+        foreach (var poolPath in poolPaths)
+        {
+            var pool = NormalizePath(poolPath);
+            if (pool.Length == 0)
+            {
+                continue;
+            }
+            if (path.Equals(pool, StringComparison.Ordinal)
+                || (path.Length > pool.Length && path.StartsWith(pool, StringComparison.Ordinal)
+                    && path[pool.Length] is '/' or ':' or '-'))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static string NormalizePath(string path) =>
+        path.Trim().Replace('\\', '/').TrimEnd('/');
 }

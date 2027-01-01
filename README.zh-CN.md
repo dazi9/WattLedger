@@ -22,6 +22,7 @@ WattLedger 刻意做得窄：
 - **能量核算**：对电池功率做梯形积分，并用电池剩余容量计数器校准。
 - **会话账本**：接电、充电、电池和 Modern Standby 时段，包含起止电量、时长、Wh 和平均功率。
 - **硬件拆分**：在支持的 Intel / AMD 机器上，用 Windows Energy Meter（RAPL）计数器读取 package、CPU、GPU 和 DRAM 功率。
+- **应用用量估算**：通过 CLI 选择记录各应用 CPU 时间；在 Linux 且可读取 powercap 计数器时，还会给出带标注的 CPU 分摊估算，不计入电池账本。
 - **电池健康**：设计容量、满充容量、循环次数和保存的健康历史。
 - **长期历史**：SQLite，本地保存，可导出 CSV、JSON 或 Markdown。
 - **桌面端 + CLI**：Windows 用 WPF 仪表盘，Linux 用 Avalonia 桌面端，另有一个可脚本化的命令行工具。
@@ -36,7 +37,7 @@ WattLedger 刻意做得窄：
 | MSI Afterburner | 偏重 GPU | 否 | 否 | 否 | 是 |
 | Powir | 否 | 电池报告 | 否 | 否 | 是 |
 | Watt's Left | 是 | 30 分钟 | 否 | 否 | 是 |
-| **WattLedger** | **是** | **是** | **是** | 计划中 | **是** |
+| **WattLedger** | **是** | **是** | **是** | CPU 分摊估算 | **是** |
 
 第三方工具的信息来自其公开文档；使用前请核对当前版本。
 
@@ -163,7 +164,9 @@ dotnet publish src/WattLedger.App -c Release -r win-x64 --self-contained true `
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/desktop-win-x64
 ```
 
-Debian 打包脚本需要 `dpkg-deb` 和 Python 3，生成 `amd64` 包。Linux 构建仍需要 [Linux 显示后端](docs/linux-display-backends.md) 中列出的图形、字体和显示库。
+Debian 打包脚本需要 `dpkg-deb` 和 Python 3，生成 `amd64` 包，并支持用 `--version <版本>`（或 `WATTLEDGER_VERSION`）指定与发布标签一致的元数据。Linux 构建仍需要 [Linux 显示后端](docs/linux-display-backends.md) 中列出的图形、字体和显示库。
+
+发布工作流会运行两套测试、移除调试符号、在下载包中附带 `LICENSE` 和 `THIRD_PARTY_NOTICES.md`，用 NSIS 构建当前用户安装程序 `wattledger-setup-win-x64.exe`，并生成待人工发布的校验通过的草稿。完整流程、本地复现安装包和重试方法见 [发布说明](docs/releasing.md)。
 
 ## 工作原理
 

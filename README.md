@@ -22,6 +22,7 @@ WattLedger is deliberately narrow:
 - **Energy accounting:** trapezoidal integration of battery power, calibrated against the battery's remaining-capacity counter.
 - **Session ledger:** AC, charging, battery and Modern Standby segments with start/end percentage, duration, Wh and average watts.
 - **Hardware breakdown:** Windows Energy Meter (RAPL) counters for package, CPU, GPU and DRAM power on supported Intel/AMD machines.
+- **Application usage estimates:** opt-in per-app CPU time from the CLI and, on Linux with readable powercap counters, labelled CPU-share energy estimates kept separate from the battery ledger.
 - **Battery health:** design capacity, full-charge capacity, cycle count and stored health history.
 - **Long-term history:** SQLite, local-only, exportable to CSV, JSON or Markdown.
 - **Desktop app + CLI:** a WPF dashboard on Windows, an Avalonia desktop app on Linux, and a scriptable command-line interface.
@@ -36,7 +37,7 @@ WattLedger is deliberately narrow:
 | MSI Afterburner | GPU-centric | no | no | no | yes |
 | Powir | no | battery report | no | no | yes |
 | Watt's Left | yes | 30 min | no | no | yes |
-| **WattLedger** | **yes** | **yes** | **yes** | planned | **yes** |
+| **WattLedger** | **yes** | **yes** | **yes** | CPU-share estimates | **yes** |
 
 Third-party rows summarize public documentation; check current versions before relying on them.
 
@@ -163,7 +164,9 @@ dotnet publish src/WattLedger.App -c Release -r win-x64 --self-contained true `
   -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -o artifacts/desktop-win-x64
 ```
 
-The Debian script needs `dpkg-deb` and Python 3 and produces an `amd64` package. Linux builds still need the native graphics, font and display libraries described in [Linux display backends](docs/linux-display-backends.md).
+The Debian script needs `dpkg-deb` and Python 3, produces an `amd64` package, and accepts `--version <version>` (or `WATTLEDGER_VERSION`) so release metadata matches the tag. Linux builds still need the native graphics, font and display libraries described in [Linux display backends](docs/linux-display-backends.md).
+
+The release workflow runs both test suites, strips debug symbols, bundles `LICENSE` and `THIRD_PARTY_NOTICES.md`, builds the per-user Windows installer (`wattledger-setup-win-x64.exe`) with NSIS and creates a validated draft release for manual publication. See [Publishing WattLedger](docs/releasing.md) for the pipeline, local installer reproduction and retry steps.
 
 ## How it works
 
@@ -183,7 +186,7 @@ Windows power events ───────────────────�
 - **System power:** the battery's discharge rate is the ground truth. On Intel/AMD machines, the Windows Energy Meter performance counter set exposes package, CPU, GPU and DRAM power without a driver.
 - **Energy:** trapezoidal integration of net battery power over each sample interval, with a remaining-capacity fallback when firmware reports no rate.
 - **Sleep gaps:** a sampling gap longer than 60 seconds remains `ModernStandby` on Windows for historical compatibility and is labeled `SleepGap` on Linux. A Linux session note records a confirmed suspend/resume only when both logind events were observed; otherwise the gap remains inferred. Gap energy uses remaining-capacity deltas when available; unavailable energy retains the existing numeric zero in the schema but is marked in the note and report as incomplete.
-- **Storage:** SQLite in WAL mode, one row per sample, one row per session, one health snapshot per day.
+- **Storage:** SQLite in WAL mode, one row per sample, one row per session, one health snapshot per day, plus optional per-minute application CPU and energy-estimate aggregates.
 
 See [docs/METHODOLOGY.md](docs/METHODOLOGY.md) for the formulas and edge cases.
 
