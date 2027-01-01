@@ -1,9 +1,9 @@
 # Publishing WattLedger
 
-Pushing a **new** stable tag such as `v0.2.1` validates the release, runs both test
-suites, packages the supported downloads and creates a **draft** GitHub release.
-Review the draft and publish it manually from the Releases page. The rolling
-`nightly` prerelease keeps its separate workflow.
+Pushing a **new** stable tag such as `v0.2.1` on a commit reachable from `main`
+validates the release, runs both test suites, packages the supported downloads and
+publishes a public GitHub release automatically. The rolling `nightly` prerelease
+keeps its separate workflow.
 
 ## Prepare the release
 
@@ -18,17 +18,19 @@ Review the draft and publish it manually from the Releases page. The rolling
    workflow** on the intended branch. Download `release-bundle` and inspect the four
    self-contained x64 ZIPs, the Windows installer, the Debian package and
    `checksums.txt`. A manual package run cannot publish a release.
-4. When ready, create a lightweight or annotated tag on the reviewed commit and push
-   that one tag. For example, with the reviewed commit checked out:
+4. When ready, create a lightweight or annotated tag on the reviewed commit that is
+   reachable from `main` and push that one tag. For example, with the reviewed commit
+   checked out:
 
    ```sh
    git tag -a v0.2.1 -m "WattLedger 0.2.1"
    git push origin refs/tags/v0.2.1
    ```
 
-5. The tag run creates a draft release containing the validated bundle. Review its
-   notes and files, then publish it manually. Restrict who can create version tags in
-   the repository settings and only tag reviewed commits from `main`.
+5. The tag run verifies that the tagged commit is an ancestor of `main`, then tests,
+   packages and publishes the release automatically. Restrict who can create version
+   tags in the repository settings and only tag reviewed commits from `main`. Never
+   move or reuse a published version tag.
 
 ## Checks and retries
 
@@ -39,15 +41,15 @@ installer and hashes the final downloads. Pull requests changing the release
 workflows, release scripts, packaging or version metadata preview the proposed notes
 and rehearse packaging with read-only permissions.
 
-Only the draft-release job has `contents: write`. It does not check out or execute
-packaged code; it verifies the transferred files, resolves the tag again and creates
-a draft with the repository's built-in token. Publishing remains a manual action.
+Only the publication job has `contents: write`. It does not check out or execute
+packaged code; it verifies the transferred files against the exact asset list,
+resolves the tag again and publishes with the repository's built-in token.
 
 Re-run failed jobs from the original tag run. If the seven-day bundle or changelog
 artifacts expired, re-run all jobs. An existing published release is left untouched.
 If a draft or prerelease already claims the tag, inspect it before retrying. A moved
-or deleted tag cannot create a draft from the original run. Publish corrections under
-a new version.
+or deleted tag cannot publish from the original run. Publish corrections under a new
+version.
 
 ## Windows installer from an existing ZIP
 

@@ -4,6 +4,8 @@ All notable changes to WattLedger are documented here. The format is based on [K
 
 ## [Unreleased]
 
+## [0.2.1] - 2027-01-01
+
 ### Added
 
 - English / Simplified Chinese desktop language selection with a saved System mode and live chart, ledger, tray and error-context updates.
@@ -11,7 +13,7 @@ All notable changes to WattLedger are documented here. The format is based on [K
 
 - Chart boundary status on Windows matching Linux ("At the earliest recorded data", "At the latest recorded data", "All today's data fits; zoom in to pan", "Earlier and later data available").
 - Headless chart test covering the new click/drag follow-live rule; state-machine test documenting that drag-origin panning keeps follow-live until the control stops it.
-- Validated release pipeline: changelog extraction and version checks, both release test suites, PDB-free self-contained publishes, bundled license/notices, a per-user Windows installer (`wattledger-setup-win-x64.exe`), Debian version checks and a single `release-bundle` for draft releases. See `docs/releasing.md`.
+- Automated release pipeline: changelog extraction and version checks, main-ancestry verification, both release test suites, PDB-free self-contained publishes, bundled license/notices, a per-user Windows installer (`wattledger-setup-win-x64.exe`), Debian version checks and a single checksum-verified `release-bundle`; stable tags on `main` publish automatically while PR and manual package runs remain read-only. See `docs/releasing.md`.
 - Offline `verify-source.py --manifest-only` check in CI for the pinned Avalonia.Wayland sources and patch.
 - Demo seeder now populates per-minute app CPU and energy-estimate tables; a Chinese bug-report issue template was added.
 

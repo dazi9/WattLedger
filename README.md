@@ -166,7 +166,7 @@ dotnet publish src/WattLedger.App -c Release -r win-x64 --self-contained true `
 
 The Debian script needs `dpkg-deb` and Python 3, produces an `amd64` package, and accepts `--version <version>` (or `WATTLEDGER_VERSION`) so release metadata matches the tag. Linux builds still need the native graphics, font and display libraries described in [Linux display backends](docs/linux-display-backends.md).
 
-The release workflow runs both test suites, strips debug symbols, bundles `LICENSE` and `THIRD_PARTY_NOTICES.md`, builds the per-user Windows installer (`wattledger-setup-win-x64.exe`) with NSIS and creates a validated draft release for manual publication. See [Publishing WattLedger](docs/releasing.md) for the pipeline, local installer reproduction and retry steps.
+The release workflow runs both test suites, strips debug symbols, bundles `LICENSE` and `THIRD_PARTY_NOTICES.md`, builds the per-user Windows installer (`wattledger-setup-win-x64.exe`) with NSIS and automatically publishes verified stable tags that point to commits on `main`. See [Publishing WattLedger](docs/releasing.md) for the pipeline, local installer reproduction and retry steps.
 
 ## How it works
 

@@ -1,9 +1,8 @@
 name: nightly
 
 # Builds every merged commit on main and republishes the rolling "nightly"
-# prerelease with fresh assets and checksums. New stable vX.Y.Z tags use
-# release.yml to test, package and create a draft release independently of
-# this workflow.
+# prerelease with fresh assets and checksums. New stable vX.Y.Z tags on main
+# use release.yml to test, package and publish independently of this workflow.
 
 on:
   workflow_run:
@@ -231,7 +230,7 @@ jobs:
             echo
             echo "- Commit: ${HEAD_SHA}"
             echo "- Built: $(date -u '+%Y-%m-%d %H:%M UTC')"
-            echo "- This prerelease is replaced on every merge to \`main\`; stable version tags build draft releases for manual publication."
+            echo "- This prerelease is replaced on every merge to \`main\`; stable version tags on \`main\` publish releases automatically."
             echo
             echo "## 校验和 (SHA-256)"
             echo

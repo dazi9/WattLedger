@@ -166,7 +166,7 @@ dotnet publish src/WattLedger.App -c Release -r win-x64 --self-contained true `
 
 Debian 打包脚本需要 `dpkg-deb` 和 Python 3，生成 `amd64` 包，并支持用 `--version <版本>`（或 `WATTLEDGER_VERSION`）指定与发布标签一致的元数据。Linux 构建仍需要 [Linux 显示后端](docs/linux-display-backends.md) 中列出的图形、字体和显示库。
 
-发布工作流会运行两套测试、移除调试符号、在下载包中附带 `LICENSE` 和 `THIRD_PARTY_NOTICES.md`，用 NSIS 构建当前用户安装程序 `wattledger-setup-win-x64.exe`，并生成待人工发布的校验通过的草稿。完整流程、本地复现安装包和重试方法见 [发布说明](docs/releasing.md)。
+发布工作流会运行两套测试、移除调试符号、在下载包中附带 `LICENSE` 和 `THIRD_PARTY_NOTICES.md`，用 NSIS 构建当前用户安装程序 `wattledger-setup-win-x64.exe`，并在稳定版标签指向 `main` 历史中的提交时自动发布校验通过的版本。完整流程、本地复现安装包和重试方法见 [发布说明](docs/releasing.md)。
 
 ## 工作原理
 
